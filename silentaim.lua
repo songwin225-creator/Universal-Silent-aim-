@@ -118,7 +118,6 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     return oldNamecall(...)
 end))
 
--- CÍRCULO DO FOV
 local fovCircle = Drawing.new("Circle")
 fovCircle.Thickness = 1
 fovCircle.NumSides = 100
@@ -161,7 +160,8 @@ UserInputService.JumpRequest:Connect(function()
     end
 end)
 
-local Rayfield = loadstring(game:HttpGet("https://raw.githubusercontent.com/SiriusSoftwareLtd/Rayfield/main/source"))()
+-- AQUI É O LINK CERTO DA RAYFIELD!!!
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 
 local Window = Rayfield:CreateWindow({
     Name = "MVSD Silent Aim",
@@ -286,4 +286,3 @@ TabVisual:CreateToggle({
         CONFIG.ESP = value
     end
 })
-``
