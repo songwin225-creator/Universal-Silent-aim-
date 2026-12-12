@@ -15,12 +15,7 @@ local CONFIG = {
     TeamCheck = false,
     WallCheck = false,
     ForceFieldCheck = false,
-    HitChance = 100,
-    ESP = false,
-    NoClip = false,
-    JumpPower = 50,
-    WalkSpeed = 16,
-    InfinityJump = false
+    HitChance = 100
 }
 
 local AIM_PARTS = {"Head", "HumanoidRootPart", "Random"}
@@ -127,46 +122,18 @@ RunService.RenderStepped:Connect(function()
     fovCircle.Position = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
 end)
 
-RunService.Stepped:Connect(function()
-    if CONFIG.NoClip and LocalPlayer.Character then
-        for _, part in ipairs(LocalPlayer.Character:GetDescendants()) do
-            if part:IsA("BasePart") then
-                part.CanCollide = false
-            end
-        end
-    end
-    if LocalPlayer.Character then
-        local humanoid = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-        if humanoid then
-            humanoid.JumpPower = CONFIG.JumpPower
-            humanoid.WalkSpeed = CONFIG.WalkSpeed
-        end
-    end
-end)
-
-UserInputService.JumpRequest:Connect(function()
-    if CONFIG.InfinityJump and LocalPlayer.Character then
-        local humanoid = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-        if humanoid then
-            humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
-        end
-    end
-end)
-
 local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 
 local Window = Rayfield:CreateWindow({
-    Name = "MVSD Silent Aim",
+    Name = "Silent Aim + FOV",
     LoadingTitle = "Carregando...",
     LoadingSubtitle = "por MVSD",
     Theme = "Default"
 })
 
-local TabCombate = Window:CreateTab("Combate")
-local TabMovimento = Window:CreateTab("Movimento")
-local TabVisual = Window:CreateTab("Visual")
+local TabPrincipal = Window:CreateTab("Principal")
 
-TabCombate:CreateToggle({
+TabPrincipal:CreateToggle({
     Name = "Silent Aim",
     CurrentValue = false,
     Callback = function(value)
@@ -174,7 +141,7 @@ TabCombate:CreateToggle({
     end
 })
 
-TabCombate:CreateToggle({
+TabPrincipal:CreateToggle({
     Name = "Mostrar FOV",
     CurrentValue = false,
     Callback = function(value)
@@ -182,7 +149,7 @@ TabCombate:CreateToggle({
     end
 })
 
-TabCombate:CreateSlider({
+TabPrincipal:CreateSlider({
     Name = "Tamanho do FOV",
     Range = {0, 500},
     CurrentValue = 130,
@@ -192,7 +159,7 @@ TabCombate:CreateSlider({
     end
 })
 
-TabCombate:CreateDropdown({
+TabPrincipal:CreateDropdown({
     Name = "Parte do Alvo",
     Options = AIM_PARTS,
     CurrentValue = "Head",
@@ -201,7 +168,7 @@ TabCombate:CreateDropdown({
     end
 })
 
-TabCombate:CreateToggle({
+TabPrincipal:CreateToggle({
     Name = "Wall Check",
     CurrentValue = false,
     Callback = function(value)
@@ -209,7 +176,7 @@ TabCombate:CreateToggle({
     end
 })
 
-TabCombate:CreateToggle({
+TabPrincipal:CreateToggle({
     Name = "Team Check",
     CurrentValue = false,
     Callback = function(value)
@@ -217,7 +184,7 @@ TabCombate:CreateToggle({
     end
 })
 
-TabCombate:CreateToggle({
+TabPrincipal:CreateToggle({
     Name = "Force Field Check",
     CurrentValue = false,
     Callback = function(value)
@@ -225,56 +192,12 @@ TabCombate:CreateToggle({
     end
 })
 
-TabCombate:CreateSlider({
+TabPrincipal:CreateSlider({
     Name = "Hit Chance",
     Range = {0, 100},
     CurrentValue = 100,
     Increment = 1,
     Callback = function(value)
         CONFIG.HitChance = value
-    end
-})
-
-TabMovimento:CreateToggle({
-    Name = "No Clip",
-    CurrentValue = false,
-    Callback = function(value)
-        CONFIG.NoClip = value
-    end
-})
-
-TabMovimento:CreateSlider({
-    Name = "Jump Power",
-    Range = {1, 200},
-    CurrentValue = 50,
-    Increment = 1,
-    Callback = function(value)
-        CONFIG.JumpPower = value
-    end
-})
-
-TabMovimento:CreateSlider({
-    Name = "Walk Speed",
-    Range = {1, 200},
-    CurrentValue = 16,
-    Increment = 1,
-    Callback = function(value)
-        CONFIG.WalkSpeed = value
-    end
-})
-
-TabMovimento:CreateToggle({
-    Name = "Infinity Jump",
-    CurrentValue = false,
-    Callback = function(value)
-        CONFIG.InfinityJump = value
-    end
-})
-
-TabVisual:CreateToggle({
-    Name = "ESP",
-    CurrentValue = false,
-    Callback = function(value)
-        CONFIG.ESP = value
     end
 })
