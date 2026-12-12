@@ -4,314 +4,268 @@ local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local CoreGui = game:GetService("CoreGui")
-local lp = Players.LocalPlayer
-local camera = Workspace.CurrentCamera
+local Camera = Workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
 
 local CONFIG = {
     SilentAim = false,
     ShowFOV = false,
-    FOVSize = 100,
-    AimPart = "Cabeça",
-    WallCheck = false,
+    FOVRadius = 130,
+    TargetPart = "Head",
     TeamCheck = false,
+    WallCheck = false,
     ForceFieldCheck = false,
     IgnoreFriends = false,
-    IgnoredTeamName = "Nenhum",
+    HitChance = 100,
+    ESP = false,
     NoClip = false,
     JumpPower = 50,
     WalkSpeed = 16,
     InfinityJump = false
 }
 
-local AIM_PARTS = {"Cabeça", "Torso", "Random"}
+local AIM_PARTS = {"Head", "HumanoidRootPart", "Random"}
 
 local function getTeamList()
-    local lista = {"Nenhum"}
-    for _, time in ipairs(Teams:GetTeams()) do
-        table.insert(lista, time.Name)
+    local list = {"Nenhum"}
+    for _, team in ipairs(Teams:GetTeams()) do
+        table.insert(list, team.Name)
     end
-    return lista
+    return list
 end
 
-local rayParams = RaycastParams.new()
-rayParams.FilterType = Enum.RaycastFilterType.Exclude
-
 local function hasForceField(character)
-    if not character then return false end
     return character:FindFirstChildOfClass("ForceField") ~= nil
 end
 
-local function isSameTeam(player)
-    if not lp.Team or not player.Team then return false end
-    return lp.Team == player.Team
+local function isVisible(targetPart)
+    if not LocalPlayer.Character then return false end
+    local ignoreList = {LocalPlayer.Character, targetPart.Parent}
+    local obscuring = Camera:GetPartsObscuringTarget({targetPart.Position}, ignoreList)
+    return #obscuring == 0
 end
 
-local function isIgnoredTeam(player)
-    if CONFIG.IgnoredTeamName == "Nenhum" then return false end
-    if not player.Team then return false end
-    return player.Team.Name == CONFIG.IgnoredTeamName
-end
-
-local function isWallBlocking(startPos, endPos)
-    rayParams.FilterDescendantsInstances = {lp.Character}
-    local result = Workspace:Raycast(startPos, endPos - startPos, rayParams)
-    return result ~= nil
-end
-
-local function getAimPartFromCharacter(character, aimPartName)
-    if aimPartName == "Cabeça" then
-        return character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
-    elseif aimPartName == "Torso" then
-        return character:FindFirstChild("Torso") or character:FindFirstChild("UpperTorso") or character:FindFirstChild("HumanoidRootPart")
-    else
-        local parts = {}
-        for _, p in ipairs(character:GetChildren()) do
-            if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
-                table.insert(parts, p)
-            end
-        end
-        return #parts > 0 and parts[math.random(#parts)] or character:FindFirstChild("HumanoidRootPart")
+local function getAimPart(character, partName)
+    if partName == "Random" then
+        return character[AIM_PARTS[math.random(1, #AIM_PARTS)]] or character.PrimaryPart
     end
+    return character:FindFirstChild(partName) or character.PrimaryPart
 end
 
-local function getAimTarget(worldTouchPosition)
+local function getClosestTarget()
     local closestEnemy = nil
-    local smallestDistance = math.huge
+    local smallestScreenDistance = math.huge
 
     for _, player in ipairs(Players:GetPlayers()) do
-        if player == lp then continue end
+        if player == LocalPlayer then continue end
         local character = player.Character
         if not character then continue end
         local humanoid = character:FindFirstChildOfClass("Humanoid")
         if not humanoid or humanoid.Health <= 0 then continue end
 
-        if CONFIG.TeamCheck and isSameTeam(player) then continue end
-        if isIgnoredTeam(player) then continue end
+        if CONFIG.TeamCheck and player.Team == LocalPlayer.Team then continue end
         if CONFIG.ForceFieldCheck and hasForceField(character) then continue end
 
-        local targetPart = getAimPartFromCharacter(character, CONFIG.AimPart)
+        local targetPart = getAimPart(character, CONFIG.TargetPart)
         if not targetPart then continue end
 
-        if CONFIG.WallCheck and isWallBlocking(lp.Character.HumanoidRootPart.Position, targetPart.Position) then
-            continue
-        end
+        local screenPos, onScreen = Camera:WorldToViewportPoint(targetPart.Position)
+        if not onScreen then continue end
 
-        local distance = (targetPart.Position - worldTouchPosition).Magnitude
-        if distance < smallestDistance then
-            smallestDistance = distance
-            closestEnemy = targetPart
+        local centerX = Camera.ViewportSize.X / 2
+        local centerY = Camera.ViewportSize.Y / 2
+        local distFromCenter = math.sqrt((screenPos.X - centerX)^2 + (screenPos.Y - centerY)^2)
+
+        if distFromCenter <= CONFIG.FOVRadius then
+            if CONFIG.WallCheck and not isVisible(targetPart) then continue end
+            if distFromCenter < smallestScreenDistance then
+                smallestScreenDistance = distFromCenter
+                closestEnemy = targetPart
+            end
         end
     end
     return closestEnemy
 end
 
-UserInputService.TouchTapInWorld:Connect(function(touchWorldPosition)
-    if not CONFIG.SilentAim then return end
+local function calculateChance(percentage)
+    percentage = math.floor(percentage)
+    local chance = math.floor(Random.new():NextNumber(0, 1) * 100) / 100
+    return chance <= percentage / 100
+end
 
-    local target = getAimTarget(touchWorldPosition)
-    if target then
-        print("[LOCALPLAYER] ARMA/FACA — Toque redirecionado pro alvo!")
-    end
-end)
+local oldNamecall
+oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
+    local method = getnamecallmethod()
+    local args = {...}
 
--- // NOCLIP LOOP
-RunService.Stepped:Connect(function()
-    if CONFIG.NoClip and lp.Character then
-        for _, p in ipairs(lp.Character:GetDescendants()) do
-            if p:IsA("BasePart") then
-                p.CanCollide = false
+    if CONFIG.SilentAim and calculateChance(CONFIG.HitChance) then
+        if method == "Raycast" or method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist" then
+            local hitPart = getClosestTarget()
+            if hitPart then
+                local origin = args[2]
+                local direction = (hitPart.Position - origin).Unit * 1000
+                return oldNamecall(args[1], origin, direction, args[4])
+            end
+        elseif method == "ViewportPointToRay" or method == "ScreenPointToRay" then
+            local hitPart = getClosestTarget()
+            if hitPart then
+                local origin = Camera.CFrame.p
+                return Ray.new(origin, (hitPart.Position - origin).Unit * 1000)
             end
         end
     end
-    if lp.Character then
-        local hum = lp.Character:FindFirstChildOfClass("Humanoid")
-        if hum then
-            hum.JumpPower = CONFIG.JumpPower
-            hum.WalkSpeed = CONFIG.WalkSpeed
+
+    return oldNamecall(...)
+end))
+
+RunService.Stepped:Connect(function()
+    if CONFIG.NoClip and LocalPlayer.Character then
+        for _, part in ipairs(LocalPlayer.Character:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = false
+            end
+        end
+    end
+    if LocalPlayer.Character then
+        local humanoid = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            humanoid.JumpPower = CONFIG.JumpPower
+            humanoid.WalkSpeed = CONFIG.WalkSpeed
         end
     end
 end)
 
--- // INFINITY JUMP
 UserInputService.JumpRequest:Connect(function()
-    if CONFIG.InfinityJump and lp.Character then
-        local hum = lp.Character:FindFirstChildOfClass("Humanoid")
-        if hum then
-            hum:ChangeState(Enum.HumanoidStateType.Jumping)
+    if CONFIG.InfinityJump and LocalPlayer.Character then
+        local humanoid = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
         end
     end
 end)
 
-local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
-
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "VisualFOV_Gui"
-ScreenGui.IgnoreGuiInset = true
-ScreenGui.ResetOnSpawn = false
-
-local sucesso = pcall(function()
-    ScreenGui.Parent = CoreGui
-end)
-if not sucesso then
-    ScreenGui.Parent = lp:WaitForChild("PlayerGui")
-end
-
-local CirculoFOV = Instance.new("Frame")
-CirculoFOV.Name = "Circulo"
-CirculoFOV.AnchorPoint = Vector2.new(0.5, 0.5)
-CirculoFOV.Position = UDim2.new(0.5, 0, 0.5, 0)
-CirculoFOV.Size = UDim2.new(0, CONFIG.FOVSize * 2, 0, CONFIG.FOVSize * 2)
-CirculoFOV.BackgroundTransparency = 1
-CirculoFOV.Visible = CONFIG.ShowFOV
-CirculoFOV.Parent = ScreenGui
-
-local BordaRedonda = Instance.new("UICorner")
-BordaRedonda.CornerRadius = UDim.new(1, 0)
-BordaRedonda.Parent = CirculoFOV
-
-local LinhaBranca = Instance.new("UIStroke")
-LinhaBranca.Color = Color3.fromRGB(255, 255, 255)
-LinhaBranca.Thickness = 1.5
-LinhaBranca.Transparency = 0.2
-LinhaBranca.Parent = CirculoFOV
+local Rayfield = loadstring(game:HttpGet("https://raw.githubusercontent.com/SiriusSoftwareLtd/Rayfield/main/source"))()
 
 local Window = Rayfield:CreateWindow({
-    Name = "MVSD SCRIPT",
+    Name = "MVSD Silent Aim",
     LoadingTitle = "Carregando...",
-    LoadingSubtitle = "",
-    ConfigurationSaving = {
-        Enabled = false
-    }
+    LoadingSubtitle = "por MVSD",
+    Theme = "Default"
 })
 
-local TabCombate = Window:CreateTab("Combate", 4483362458)
-local TabPlayer = Window:CreateTab("Player", 4483362458)
-local TabVisual = Window:CreateTab("Visual", 4483362458)
+local TabCombate = Window:CreateTab("Combate")
+local TabMovimento = Window:CreateTab("Movimento")
+local TabVisual = Window:CreateTab("Visual")
 
 TabCombate:CreateToggle({
     Name = "Silent Aim",
     CurrentValue = false,
-    Flag = "SilentAimToggle",
-    Callback = function(Value)
-        CONFIG.SilentAim = Value
-    end,
+    Callback = function(value)
+        CONFIG.SilentAim = value
+    end
 })
 
 TabCombate:CreateToggle({
     Name = "Mostrar FOV",
     CurrentValue = false,
-    Flag = "ToggleFOV",
-    Callback = function(Value)
-        CONFIG.ShowFOV = Value
-        CirculoFOV.Visible = Value
-    end,
+    Callback = function(value)
+        CONFIG.ShowFOV = value
+    end
 })
 
 TabCombate:CreateSlider({
     Name = "Tamanho do FOV",
     Range = {0, 500},
+    CurrentValue = 130,
     Increment = 1,
-    Suffix = "px",
-    CurrentValue = 100,
-    Flag = "SliderFOV",
-    Callback = function(Value)
-        CONFIG.FOVSize = Value
-        CirculoFOV.Size = UDim2.new(0, Value * 2, 0, Value * 2)
-    end,
+    Callback = function(value)
+        CONFIG.FOVRadius = value
+    end
 })
 
 TabCombate:CreateDropdown({
-    Name = "Parte pra acertar",
+    Name = "Parte do Alvo",
     Options = AIM_PARTS,
-    CurrentOption = {"Cabeça"},
-    Flag = "AimPartSelect",
-    Callback = function(v)
-        CONFIG.AimPart = v[1]
-    end,
+    CurrentValue = "Head",
+    Callback = function(value)
+        CONFIG.TargetPart = value
+    end
 })
 
 TabCombate:CreateToggle({
     Name = "Wall Check",
     CurrentValue = false,
-    Flag = "WallCheckToggle",
-    Callback = function(Value)
-        CONFIG.WallCheck = Value
-    end,
+    Callback = function(value)
+        CONFIG.WallCheck = value
+    end
 })
 
 TabCombate:CreateToggle({
     Name = "Team Check",
     CurrentValue = false,
-    Flag = "TeamCheckToggle",
-    Callback = function(Value)
-        CONFIG.TeamCheck = Value
-    end,
+    Callback = function(value)
+        CONFIG.TeamCheck = value
+    end
 })
 
 TabCombate:CreateToggle({
     Name = "Force Field Check",
     CurrentValue = false,
-    Flag = "ForceFieldCheckToggle",
-    Callback = function(Value)
-        CONFIG.ForceFieldCheck = Value
-    end,
+    Callback = function(value)
+        CONFIG.ForceFieldCheck = value
+    end
 })
 
-TabCombate:CreateDropdown({
-    Name = "Ignore Team",
-    Options = getTeamList(),
-    CurrentOption = {"Nenhum"},
-    Flag = "IgnoreTeamDropdown",
-    Callback = function(v)
-        CONFIG.IgnoredTeamName = v[1]
-    end,
+TabCombate:CreateSlider({
+    Name = "Hit Chance",
+    Range = {0, 100},
+    CurrentValue = 100,
+    Increment = 1,
+    Callback = function(value)
+        CONFIG.HitChance = value
+    end
 })
 
-TabCombate:CreateToggle({
-    Name = "Ignore Friends",
+TabMovimento:CreateToggle({
+    Name = "No Clip",
     CurrentValue = false,
-    Flag = "IgnoreFriendsToggle",
-    Callback = function(Value)
-        CONFIG.IgnoreFriends = Value
-    end,
+    Callback = function(value)
+        CONFIG.NoClip = value
+    end
 })
 
-TabPlayer:CreateToggle({
-    Name = "NoClip",
-    CurrentValue = false,
-    Flag = "NoClipToggle",
-    Callback = function(Value)
-        CONFIG.NoClip = Value
-    end,
-})
-
-TabPlayer:CreateSlider({
+TabMovimento:CreateSlider({
     Name = "Jump Power",
-    Range = {0, 300},
-    Increment = 1,
+    Range = {1, 200},
     CurrentValue = 50,
-    Flag = "JumpPowerSlider",
-    Callback = function(Value)
-        CONFIG.JumpPower = Value
-    end,
-})
-
-TabPlayer:CreateSlider({
-    Name = "Speed Power",
-    Range = {0, 300},
     Increment = 1,
-    CurrentValue = 16,
-    Flag = "SpeedSlider",
-    Callback = function(Value)
-        CONFIG.WalkSpeed = Value
-    end,
+    Callback = function(value)
+        CONFIG.JumpPower = value
+    end
 })
 
-TabPlayer:CreateToggle({
+TabMovimento:CreateSlider({
+    Name = "Walk Speed",
+    Range = {1, 200},
+    CurrentValue = 16,
+    Increment = 1,
+    Callback = function(value)
+        CONFIG.WalkSpeed = value
+    end
+})
+
+TabMovimento:CreateToggle({
     Name = "Infinity Jump",
     CurrentValue = false,
-    Flag = "InfinityJumpToggle",
-    Callback = function(Value)
-        CONFIG.InfinityJump = Value
-    end,
+    Callback = function(value)
+        CONFIG.InfinityJump = value
+    end
+})
+
+TabVisual:CreateToggle({
+    Name = "ESP",
+    CurrentValue = false,
+    Callback = function(value)
+        CONFIG.ESP = value
+    end
 })
