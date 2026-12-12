@@ -1,4 +1,3 @@
-lua
 local Players = game:GetService("Players")
 local Teams = game:GetService("Teams")
 local Workspace = game:GetService("Workspace")
@@ -157,7 +156,8 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
-local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+-- ✅ LINK TROCADO JÁ, BIGODE!!!
+local Rayfield = loadstring(game:HttpGet('https://raw.githubusercontent.com/SiriusSoftwareLtd/Rayfield/main/source'))()
 
 local Window = Rayfield:CreateWindow({
     Name = "Silent Aim + FOV",
