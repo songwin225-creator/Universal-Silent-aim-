@@ -118,6 +118,23 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     return oldNamecall(...)
 end))
 
+-- CÍRCULO DO FOV
+local fovCircle = Drawing.new("Circle")
+fovCircle.Thickness = 1
+fovCircle.NumSides = 100
+fovCircle.Radius = CONFIG.FOVRadius
+fovCircle.Filled = false
+fovCircle.Visible = CONFIG.ShowFOV
+fovCircle.ZIndex = 999
+fovCircle.Transparency = 1
+fovCircle.Color = Color3.fromRGB(54, 57, 241)
+
+RunService.RenderStepped:Connect(function()
+    fovCircle.Radius = CONFIG.FOVRadius
+    fovCircle.Visible = CONFIG.ShowFOV
+    fovCircle.Position = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+end)
+
 RunService.Stepped:Connect(function()
     if CONFIG.NoClip and LocalPlayer.Character then
         for _, part in ipairs(LocalPlayer.Character:GetDescendants()) do
@@ -269,3 +286,4 @@ TabVisual:CreateToggle({
         CONFIG.ESP = value
     end
 })
+``
