@@ -15,7 +15,6 @@ local CONFIG = {
     TeamCheck = false,
     WallCheck = false,
     ForceFieldCheck = false,
-    IgnoreFriends = false,
     HitChance = 100,
     ESP = false,
     NoClip = false,
@@ -25,14 +24,6 @@ local CONFIG = {
 }
 
 local AIM_PARTS = {"Head", "HumanoidRootPart", "Random"}
-
-local function getTeamList()
-    local list = {"Nenhum"}
-    for _, team in ipairs(Teams:GetTeams()) do
-        table.insert(list, team.Name)
-    end
-    return list
-end
 
 local function hasForceField(character)
     return character:FindFirstChildOfClass("ForceField") ~= nil
@@ -95,6 +86,8 @@ end
 
 local oldNamecall
 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
+    if checkcaller() then return oldNamecall(...) end
+
     local method = getnamecallmethod()
     local args = {...}
 
@@ -160,7 +153,6 @@ UserInputService.JumpRequest:Connect(function()
     end
 end)
 
--- AQUI É O LINK CERTO DA RAYFIELD!!!
 local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 
 local Window = Rayfield:CreateWindow({
