@@ -1,10 +1,10 @@
+lua
 local Players = game:GetService("Players")
 local Teams = game:GetService("Teams")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local CoreGui = game:GetService("CoreGui")
-local Camera = Workspace.CurrentCamera
 local LocalPlayer = Players.LocalPlayer
 
 local CONFIG = {
@@ -20,27 +20,40 @@ local CONFIG = {
 
 local AIM_PARTS = {"Head", "HumanoidRootPart", "Random"}
 
+local running = false
+local rng = Random.new()
+
+local function getCamera()
+    return Workspace.CurrentCamera
+end
+
 local function hasForceField(character)
     return character:FindFirstChildOfClass("ForceField") ~= nil
 end
 
 local function isVisible(targetPart)
-    if not LocalPlayer.Character then return false end
+    local cam = getCamera()
+    if not cam or not LocalPlayer.Character then return false end
     local ignoreList = {LocalPlayer.Character, targetPart.Parent}
-    local obscuring = Camera:GetPartsObscuringTarget({targetPart.Position}, ignoreList)
+    local obscuring = cam:GetPartsObscuringTarget({targetPart.Position}, ignoreList)
     return #obscuring == 0
 end
 
 local function getAimPart(character, partName)
     if partName == "Random" then
-        return character[AIM_PARTS[math.random(1, #AIM_PARTS)]] or character.PrimaryPart
+        return character[AIM_PARTS[rng:NextInteger(1, #AIM_PARTS)]] or character.PrimaryPart
     end
     return character:FindFirstChild(partName) or character.PrimaryPart
 end
 
 local function getClosestTarget()
+    local cam = getCamera()
+    if not cam then return nil end
+
     local closestEnemy = nil
     local smallestScreenDistance = math.huge
+    local centerX = cam.ViewportSize.X / 2
+    local centerY = cam.ViewportSize.Y / 2
 
     for _, player in ipairs(Players:GetPlayers()) do
         if player == LocalPlayer then continue end
@@ -55,50 +68,66 @@ local function getClosestTarget()
         local targetPart = getAimPart(character, CONFIG.TargetPart)
         if not targetPart then continue end
 
-        local screenPos, onScreen = Camera:WorldToViewportPoint(targetPart.Position)
+        local screenPos, onScreen = cam:WorldToViewportPoint(targetPart.Position)
         if not onScreen then continue end
 
-        local centerX = Camera.ViewportSize.X / 2
-        local centerY = Camera.ViewportSize.Y / 2
         local distFromCenter = math.sqrt((screenPos.X - centerX)^2 + (screenPos.Y - centerY)^2)
+        if distFromCenter > CONFIG.FOVRadius then continue end
 
-        if distFromCenter <= CONFIG.FOVRadius then
-            if CONFIG.WallCheck and not isVisible(targetPart) then continue end
-            if distFromCenter < smallestScreenDistance then
-                smallestScreenDistance = distFromCenter
-                closestEnemy = targetPart
-            end
+        if CONFIG.WallCheck and not isVisible(targetPart) then continue end
+
+        if distFromCenter < smallestScreenDistance then
+            smallestScreenDistance = distFromCenter
+            closestEnemy = targetPart
         end
     end
+
     return closestEnemy
 end
 
 local function calculateChance(percentage)
     percentage = math.floor(percentage)
-    local chance = math.floor(Random.new():NextNumber(0, 1) * 100) / 100
+    local chance = math.floor(rng:NextNumber(0, 1) * 100) / 100
     return chance <= percentage / 100
 end
+
+local RAY_METHODS = {
+    Raycast = true,
+    FindPartOnRay = true,
+    FindPartOnRayWithIgnoreList = true,
+    FindPartOnRayWithWhitelist = true
+}
+
+local RAY_OBJECT_METHODS = {
+    ViewportPointToRay = true,
+    ScreenPointToRay = true
+}
 
 local oldNamecall
 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     if checkcaller() then return oldNamecall(...) end
 
     local method = getnamecallmethod()
-    local args = {...}
 
-    if CONFIG.SilentAim and calculateChance(CONFIG.HitChance) then
-        if method == "Raycast" or method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist" then
-            local hitPart = getClosestTarget()
-            if hitPart then
-                local origin = args[2]
-                local direction = (hitPart.Position - origin).Unit * 1000
-                return oldNamecall(args[1], origin, direction, args[4])
-            end
-        elseif method == "ViewportPointToRay" or method == "ScreenPointToRay" then
-            local hitPart = getClosestTarget()
-            if hitPart then
-                local origin = Camera.CFrame.p
-                return Ray.new(origin, (hitPart.Position - origin).Unit * 1000)
+    if CONFIG.SilentAim and not running and (RAY_METHODS[method] or RAY_OBJECT_METHODS[method]) then
+        running = true
+        local hitPart = nil
+        if calculateChance(CONFIG.HitChance) then
+            hitPart = getClosestTarget()
+        end
+        running = false
+
+        if hitPart then
+            local cam = getCamera()
+            if cam then
+                if RAY_METHODS[method] then
+                    local origin = select(2, ...)
+                    local direction = (hitPart.Position - origin).Unit * 1000
+                    return oldNamecall(select(1, ...), origin, direction, select(4, ...))
+                else
+                    local origin = cam.CFrame.Position
+                    return Ray.new(origin, (hitPart.Position - origin).Unit * 1000)
+                end
             end
         end
     end
@@ -111,15 +140,21 @@ fovCircle.Thickness = 1
 fovCircle.NumSides = 100
 fovCircle.Radius = CONFIG.FOVRadius
 fovCircle.Filled = false
-fovCircle.Visible = CONFIG.ShowFOV
+fovCircle.Visible = false
 fovCircle.ZIndex = 999
 fovCircle.Transparency = 1
 fovCircle.Color = Color3.fromRGB(54, 57, 241)
 
 RunService.RenderStepped:Connect(function()
-    fovCircle.Radius = CONFIG.FOVRadius
-    fovCircle.Visible = CONFIG.ShowFOV
-    fovCircle.Position = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+    local cam = getCamera()
+    if not cam then return end
+    if CONFIG.ShowFOV then
+        fovCircle.Radius = CONFIG.FOVRadius
+        fovCircle.Position = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+        fovCircle.Visible = true
+    else
+        fovCircle.Visible = false
+    end
 end)
 
 local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
