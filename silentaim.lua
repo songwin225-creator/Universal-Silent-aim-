@@ -1,4 +1,5 @@
 --// MVSD Silent Aim | UI: Rayfield (Mobile Friendly)
+--// Arma + faca via namecall hook | tiro direto | sem freeze | sem recursao
 local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 
 local Players = game:GetService("Players")
@@ -16,6 +17,10 @@ local Config = {
     ForceFieldCheck = true,
     WallCheck       = true,
 }
+
+--// Guard: chamadas de ray feitas PELO PROPRIO hook (WallCheck)
+--// passam reto, evitando loop aninhado com HitChance 100%
+local inHook = false
 
 --// FOV Circle (Drawing)
 local Circle = Drawing.new("Circle")
@@ -101,19 +106,69 @@ local function GetClosestTarget()
     return closest
 end
 
---// HOOK NO RAYCAST (faca e arma => ambos usam Raycast)
-local OldRaycast
-OldRaycast = hookfunction(workspace.Raycast, function(self, origin, direction, raycastParams)
-    if Config.SilentAim and Config.FOV > 0 then
-        local target = GetClosestTarget()
-        if target then
-            if math.random(1, 100) <= Config.HitChance then
-                direction = (target.Position - origin).Unit * direction.Magnitude
+--// HOOK (namecall): arma + faca
+local oldNamecall
+oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+    local method = getnamecallmethod()
+
+    -- filtro barato: 99% das chamadas saem aqui
+    if method ~= "Raycast"
+       and method ~= "FindPartOnRay"
+       and method ~= "FindPartOnRayWithIgnoreList"
+       and method ~= "FindPartOnRayWithWhitelist" then
+        return oldNamecall(self, ...)
+    end
+
+    -- Raycast so interessa se for no workspace
+    if method == "Raycast" and self ~= workspace then
+        return oldNamecall(self, ...)
+    end
+
+    -- chamada interna (WallCheck): passa reto, sem recursao
+    if inHook then
+        return oldNamecall(self, ...)
+    end
+
+    if not Config.SilentAim then
+        return oldNamecall(self, ...)
+    end
+
+    local args = {...}
+
+    -- caminho moderno: workspace:Raycast(origin, direction, params)
+    if method == "Raycast" then
+        if typeof(args[1]) ~= "Vector3" or typeof(args[2]) ~= "Vector3" then
+            return oldNamecall(self, ...)
+        end
+        if math.random(1, 100) <= Config.HitChance then
+            inHook = true
+            local ok, target = pcall(GetClosestTarget)
+            inHook = false
+            if ok and target then
+                args[2] = (target.Position - args[1]).Unit * args[2].Magnitude
+                return oldNamecall(self, unpack(args))
             end
         end
+        return oldNamecall(self, ...)
+
+    -- caminho antigo: FindPartOnRay(ray, ...)
+    else
+        if typeof(args[1]) ~= "Ray" then
+            return oldNamecall(self, ...)
+        end
+        if math.random(1, 100) <= Config.HitChance then
+            inHook = true
+            local ok, target = pcall(GetClosestTarget)
+            inHook = false
+            if ok and target then
+                local ray = args[1]
+                args[1] = Ray.new(ray.Origin, (target.Position - ray.Origin).Unit * ray.Direction.Magnitude)
+                return oldNamecall(self, unpack(args))
+            end
+        end
+        return oldNamecall(self, ...)
     end
-    return OldRaycast(self, origin, direction, raycastParams)
-end)
+end))
 
 --// UI
 local Window = Rayfield:CreateWindow({
