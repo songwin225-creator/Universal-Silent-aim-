@@ -1,165 +1,197 @@
--- Silent Aim Específico — COMPLETO
-getgenv().toggled = false
-getgenv().maxDistance = 600
-getgenv().FOVRadius = 130
-getgenv().teamCheck = false
-getgenv().wallCheck = false
-getgenv().forceFieldCheck = false
-getgenv().hitChance = 100
-
-local Players = game:GetService("Players")
-local Workspace = game:GetService("Workspace")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
-local Camera = Workspace.CurrentCamera
-local rng = Random.new()
-
-local RayModule = ReplicatedStorage:WaitForChild("Module"):WaitForChild("RayCast")
-getgenv().old = getgenv().old or require(RayModule).RayIgnoreNonCollideWithIgnoreList
-
-local function hasForceField(character)
-    return character and character:FindFirstChildOfClass("ForceField") ~= nil
-end
-
-local function isVisible(fromPos, toPos)
-    local params = RaycastParams.new()
-    params.FilterDescendantsInstances = {Players.LocalPlayer.Character}
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    local result = Workspace:Raycast(fromPos, toPos - fromPos, params)
-    return not result
-end
-
-local function inFOV(targetPos)
-    local cam = Workspace.CurrentCamera
-    local screenPos, onScreen = cam:WorldToViewportPoint(targetPos)
-    if not onScreen then return false end
-    local centerX = cam.ViewportSize.X / 2
-    local centerY = cam.ViewportSize.Y / 2
-    local dist = math.sqrt((screenPos.X - centerX)^2 + (screenPos.Y - centerY)^2)
-    return dist <= getgenv().FOVRadius
-end
-
-local function calculateChance(percentage)
-    return rng:NextNumber() <= percentage / 100
-end
-
-getgenv().mainLoop = task.spawn(function()
-    while task.wait(0.05) do
-        if getgenv().toggled then
-            require(RayModule).RayIgnoreNonCollideWithIgnoreList = function(...)
-                local args = {...}
-                local origin = args[1]
-                local nearestDistance = getgenv().maxDistance
-                local nearestEnemy = nil
-                
-                if not calculateChance(getgenv().hitChance) then
-                    return getgenv().old(...)
-                end
-                
-                for _, v in pairs(Players:GetPlayers()) do
-                    if v == Players.LocalPlayer then continue end
-                    local char = v.Character
-                    if not char or not char:FindFirstChild("HumanoidRootPart") then continue end
-                    
-                    if getgenv().teamCheck and v.Team == Players.LocalPlayer.Team then continue end
-                    if getgenv().forceFieldCheck and hasForceField(char) then continue end
-                    
-                    local rootPos = char.HumanoidRootPart.Position
-                    local dist = (rootPos - origin).Magnitude
-                    
-                    if dist < nearestDistance and inFOV(rootPos) then
-                        if getgenv().wallCheck and not isVisible(origin, rootPos) then continue end
-                        nearestDistance = dist
-                        nearestEnemy = rootPos
-                    end
-                end
-                
-                if nearestEnemy then
-                    args[2] = nearestEnemy
-                end
-                return getgenv().old(unpack(args))
-            end
-        else
-            require(RayModule).RayIgnoreNonCollideWithIgnoreList = getgenv().old
-        end
-    end
-end)
-
-local fovCircle = Drawing.new("Circle")
-fovCircle.Thickness = 1
-fovCircle.NumSides = 100
-fovCircle.Radius = getgenv().FOVRadius
-fovCircle.Filled = false
-fovCircle.Visible = false
-fovCircle.ZIndex = 999
-fovCircle.Transparency = 1
-fovCircle.Color = Color3.fromRGB(54, 57, 241)
-
-RunService.RenderStepped:Connect(function()
-    fovCircle.Radius = getgenv().FOVRadius
-    fovCircle.Visible = getgenv().toggled
-    fovCircle.Position = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
-end)
-
+--// MVSD Silent Aim | UI: Rayfield (Mobile Friendly)
 local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+--// Config
+local Config = {
+    SilentAim       = false,
+    FOV             = 100,   -- 0 a 500
+    HitChance       = 100,   -- 0% a 100%
+    ShowFOV         = true,
+    TeamCheck       = true,
+    ForceFieldCheck = true,
+    WallCheck       = true,
+}
+
+--// FOV Circle (Drawing)
+local Circle = Drawing.new("Circle")
+Circle.Thickness = 1.5
+Circle.NumSides = 100
+Circle.Radius = Config.FOV
+Circle.Filled = false
+Circle.Color = Color3.fromRGB(255, 255, 255)
+Circle.Transparency = 0.8
+Circle.Visible = false
+
+--// Centro da tela (fixo)
+local function GetScreenCenter()
+    local vp = Camera.ViewportSize
+    return Vector2.new(vp.X / 2, vp.Y / 2)
+end
+
+--// Atualiza o circle todo frame => SEMPRE no centro, parado
+RunService.RenderStepped:Connect(function()
+    Circle.Radius = Config.FOV
+    Circle.Position = GetScreenCenter()
+    Circle.Visible = Config.ShowFOV and Config.SilentAim
+end)
+
+--// Wall Check
+local function WallCheck(targetChar)
+    if not Config.WallCheck then return true end
+
+    local origin = Camera.CFrame.Position
+    local targetPart = targetChar.PrimaryPart or targetChar:FindFirstChild("HumanoidRootPart")
+    if not targetPart then return false end
+
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+    rayParams.FilterDescendantsInstances = {LocalPlayer.Character, targetChar}
+
+    local result = workspace:Raycast(origin, targetPart.Position - origin, rayParams)
+    return result == nil
+end
+
+--// ForceField Check
+local function ForceFieldCheck(targetChar)
+    if not Config.ForceFieldCheck then return true end
+    return not targetChar:FindFirstChildOfClass("ForceField")
+end
+
+--// Team Check
+local function TeamCheck(targetPlayer)
+    if not Config.TeamCheck then return true end
+    return targetPlayer.Team ~= LocalPlayer.Team
+end
+
+--// Alvo mais próximo DO CENTRO DA TELA, dentro do FOV
+local function GetClosestTarget()
+    local closest, closestDist = nil, Config.FOV
+    local center = GetScreenCenter()
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer
+        and TeamCheck(player)
+        and player.Character
+        and player.Character:FindFirstChild("Humanoid")
+        and player.Character.Humanoid.Health > 0 then
+
+            local char = player.Character
+            local part = char.PrimaryPart or char:FindFirstChild("HumanoidRootPart")
+
+            if part
+            and ForceFieldCheck(char)
+            and WallCheck(char) then
+
+                local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+                if onScreen then
+                    local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+                    if dist < closestDist then
+                        closestDist = dist
+                        closest = part
+                    end
+                end
+            end
+        end
+    end
+    return closest
+end
+
+--// HOOK NO RAYCAST (faca e arma => ambos usam Raycast)
+local OldRaycast
+OldRaycast = hookfunction(workspace.Raycast, function(self, origin, direction, raycastParams)
+    if Config.SilentAim and Config.FOV > 0 then
+        local target = GetClosestTarget()
+        if target then
+            if math.random(1, 100) <= Config.HitChance then
+                direction = (target.Position - origin).Unit * direction.Magnitude
+            end
+        end
+    end
+    return OldRaycast(self, origin, direction, raycastParams)
+end)
+
+--// UI
 local Window = Rayfield:CreateWindow({
-    Name = "Silent Aim — MVSD",
-    LoadingTitle = "Carregando...",
-    LoadingSubtitle = "pronto, Bigode!",
-    Theme = "Default"
+    Name = "MVSD | Silent Aim",
+    LoadingTitle = "MVSD",
+    LoadingSubtitle = "Mobile Edition",
+    ConfigurationSaving = { Enabled = false }
 })
 
-local TabPrincipal = Window:CreateTab("Principal")
+local MainTab = Window:CreateTab("Silent Aim", 4483362458)
 
-TabPrincipal:CreateToggle({
+MainTab:CreateToggle({
     Name = "Silent Aim",
     CurrentValue = false,
-    Callback = function(value)
-        getgenv().toggled = value
-    end
+    Flag = "SilentAimToggle",
+    Callback = function(Value)
+        Config.SilentAim = Value
+    end,
 })
 
-TabPrincipal:CreateSlider({
-    Name = "Tamanho do FOV",
+MainTab:CreateSlider({
+    Name = "FOV",
     Range = {0, 500},
-    CurrentValue = 130,
     Increment = 1,
-    Callback = function(value)
-        getgenv().FOVRadius = value
-    end
+    Suffix = "px",
+    CurrentValue = 100,
+    Flag = "FOVSlider",
+    Callback = function(Value)
+        Config.FOV = Value
+    end,
 })
 
-TabPrincipal:CreateSlider({
+MainTab:CreateSlider({
     Name = "Hit Chance",
     Range = {0, 100},
-    CurrentValue = 100,
     Increment = 1,
-    Callback = function(value)
-        getgenv().hitChance = value
-    end
+    Suffix = "%",
+    CurrentValue = 100,
+    Flag = "HitChanceSlider",
+    Callback = function(Value)
+        Config.HitChance = Value
+    end,
 })
 
-TabPrincipal:CreateToggle({
+MainTab:CreateToggle({
+    Name = "Show FOV",
+    CurrentValue = true,
+    Flag = "ShowFOVToggle",
+    Callback = function(Value)
+        Config.ShowFOV = Value
+    end,
+})
+
+local ChecksTab = Window:CreateTab("Checks", 4483362458)
+
+ChecksTab:CreateToggle({
     Name = "Team Check",
-    CurrentValue = false,
-    Callback = function(value)
-        getgenv().teamCheck = value
-    end
+    CurrentValue = true,
+    Flag = "TeamCheck",
+    Callback = function(Value) Config.TeamCheck = Value end,
 })
 
-TabPrincipal:CreateToggle({
+ChecksTab:CreateToggle({
+    Name = "ForceField Check",
+    CurrentValue = true,
+    Flag = "ForceFieldCheck",
+    Callback = function(Value) Config.ForceFieldCheck = Value end,
+})
+
+ChecksTab:CreateToggle({
     Name = "Wall Check",
-    CurrentValue = false,
-    Callback = function(value)
-        getgenv().wallCheck = value
-    end
+    CurrentValue = true,
+    Flag = "WallCheck",
+    Callback = function(Value) Config.WallCheck = Value end,
 })
 
-TabPrincipal:CreateToggle({
-    Name = "Force Field Check",
-    CurrentValue = false,
-    Callback = function(value)
-        getgenv().forceFieldCheck = value
-    end
+Rayfield:Notify({
+    Title = "MVSD Silent Aim",
+    Content = "Carregado! Círculo fixo no centro da tela.",
+    Duration = 5,
 })
