@@ -1,41 +1,40 @@
---// MVSD Silent Aim | Base: hook no modulo RayCast do jogo
---// UI: Rayfield (Mobile Friendly)
-getgenv().toggled = false -- estado do silent aim (true/false)
+-- Carrega a biblioteca Rayfield
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 
---// guarda a funcao original do modulo (so uma vez)
-getgenv().old = getgenv().old or
-    require(game:GetService("ReplicatedStorage").Module.RayCast).RayIgnoreNonCollideWithIgnoreList
+-- Configurações iniciais
+getgenv().toggled =False -- Estado do silent aim (True/False)
+getgenv().old = getgenv().old or require(game:GetService("ReplicatedStorage").Module.RayCast).RayIgnoreNonCollideWithIgnoreList
 
-local Players    = game:GetService("Players")
+local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
-local Camera     = workspace.CurrentCamera
+local Camera = workspace.CurrentCamera
 
---// Config da UI
+-- Configuração da UI
 local Config = {
-    FOV             = 100,   -- 0 a 500
-    HitChance       = 100,   -- 0 a 100
-    ShowFOV         = true,
-    TeamCheck       = false,
-    ForceFieldCheck = false,
-    WallCheck       = false,
+    FOV = 100,   -- 0 a 500
+    HitChance = 100,   -- 0 a 100
+    ShowFOV =True,
+    TeamCheck =False,
+    ForceFieldCheck =False,
+    WallCheck =False,
 }
 
---// scripts que disparam tiro (o hook so mexe neles)
+-- Scripts que disparam tiro (o hook só mexe neles)
 local SHOOTER_SCRIPTS = { "BulletEmitter", "Taser" }
 
---// parte mirada
-local AIM_PART = "HumanoidRootPart" -- o base mira no HRP; pode trocar pra "Head"
+-- Parte mirada
+local AIM_PART = "HumanoidRootPart" -- O base mira no HRP; pode trocar pra "Head"
 
---// FOV Circle (branco, fixo no centro)
+-- FOV Circle (branco, fixo no centro)
 local Circle = Drawing.new("Circle")
 Circle.Thickness = 1.5
 Circle.NumSides = 100
 Circle.Radius = Config.FOV
-Circle.Filled = false
+Circle.Filled =False
 Circle.Color = Color3.fromRGB(255, 255, 255)
 Circle.Transparency = 0.8
-Circle.Visible = false
+Circle.Visible =False
 
 RunService.RenderStepped:Connect(function()
     Circle.Radius = Config.FOV
@@ -43,32 +42,32 @@ RunService.RenderStepped:Connect(function()
     Circle.Visible = Config.ShowFOV and getgenv().toggled
 end)
 
---// Checks
+-- Checks
 local function TeamCheck(targetPlayer)
-    if not Config.TeamCheck then return true end
+    if not Config.TeamCheck then returnTrue end
     return targetPlayer.Team ~= LocalPlayer.Team
 end
 
 local function ForceFieldCheck(targetChar)
-    if not Config.ForceFieldCheck then return true end
-    if targetChar:FindFirstChildOfClass("ForceField") then return false end
+    if not Config.ForceFieldCheck then returnTrue end
+    if targetChar:FindFirstChildOfClass("ForceField") then returnFalse end
     for _, obj in ipairs(targetChar:GetDescendants()) do
         local n = string.lower(obj.Name)
         if n:find("soul") or n:find("imortal") or n:find("immortal")
            or n:find("forcefield") or n:find("invincible") then
-            return false
+            returnFalse
         end
     end
-    if targetChar:GetAttribute("Soul") or targetChar:GetAttribute("Invincible") then return false end
-    return true
+    if targetChar:GetAttribute("Soul") or targetChar:GetAttribute("Invincible") then returnFalse end
+    returnTrue
 end
 
 local function WallCheck(targetChar)
-    if not Config.WallCheck then return true end
+    if not Config.WallCheck then returnTrue end
     local myChar = LocalPlayer.Character
-    if not myChar then return false end
+    if not myChar then returnFalse end
     local targetPart = targetChar.PrimaryPart or targetChar:FindFirstChild("HumanoidRootPart")
-    if not targetPart then return false end
+    if not targetPart then returnFalse end
 
     local rayParams = RaycastParams.new()
     rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -78,7 +77,7 @@ local function WallCheck(targetChar)
     return result == nil
 end
 
---// alvo mais proximo do CENTRO DA TELA dentro do FOV
+-- Alvo mais próximo do CENTRO DA TELA dentro do FOV
 local function GetClosestTarget()
     local closest, closestDist = nil, Config.FOV
     local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
@@ -107,7 +106,7 @@ local function GetClosestTarget()
     return closest
 end
 
---// HOOK PRINCIPAL: troca o RESULTADO do ray do modulo do jogo
+-- HOOK PRINCIPAL: troca o RESULTADO do ray do módulo do jogo
 local function hookModule()
     local module = require(game:GetService("ReplicatedStorage").Module.RayCast)
     module.RayIgnoreNonCollideWithIgnoreList = function(...)
@@ -133,14 +132,14 @@ local function hookModule()
         local arg = {getgenv().old(...)}
 
         local callerScript = tostring(getfenv(2).script)
-        local isShooter = false
+        local isShooter =False
         for _, name in ipairs(SHOOTER_SCRIPTS) do
-            if callerScript == name then isShooter = true break end
+            if callerScript == name then isShooter =True break end
         end
 
         if isShooter and nearestEnemy
         and math.random(1, 100) <= Config.HitChance then
-            -- aplica FOV: so redireciona se o alvo tiver um part valido
+            -- aplica FOV: só redireciona se o alvo tiver um part válido
             local target = GetClosestTarget()
             if target then
                 arg[1] = target.Character:FindFirstChild(AIM_PART) or target.Character.HumanoidRootPart
@@ -153,21 +152,19 @@ local function hookModule()
 end
 hookModule()
 
---// UI
-local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
-
+-- Interface de Usuário
 local Window = Rayfield:CreateWindow({
     Name = "MVSD | Silent Aim",
     LoadingTitle = "MVSD",
     LoadingSubtitle = "Mobile Edition",
-    ConfigurationSaving = { Enabled = false }
+    ConfigurationSaving = { Enabled =False }
 })
 
 local MainTab = Window:CreateTab("Silent Aim", 4483362458)
 
 MainTab:CreateToggle({
     Name = "Silent Aim",
-    CurrentValue = false,
+    CurrentValue =False,
     Flag = "SilentAimToggle",
     Callback = function(Value)
         getgenv().toggled = Value
@@ -200,7 +197,7 @@ MainTab:CreateSlider({
 
 MainTab:CreateToggle({
     Name = "Show FOV",
-    CurrentValue = true,
+    CurrentValue =True,
     Flag = "ShowFOVToggle",
     Callback = function(Value)
         Config.ShowFOV = Value
@@ -211,27 +208,27 @@ local ChecksTab = Window:CreateTab("Checks", 4483362458)
 
 ChecksTab:CreateToggle({
     Name = "Team Check",
-    CurrentValue = false,
+    CurrentValue =False,
     Flag = "TeamCheck",
     Callback = function(Value) Config.TeamCheck = Value end,
 })
 
 ChecksTab:CreateToggle({
     Name = "ForceField Check (imortal/SOUL)",
-    CurrentValue = false,
+    CurrentValue =False,
     Flag = "ForceFieldCheck",
     Callback = function(Value) Config.ForceFieldCheck = Value end,
 })
 
 ChecksTab:CreateToggle({
     Name = "Wall Check",
-    CurrentValue = false,
+    CurrentValue =False,
     Flag = "WallCheck",
     Callback = function(Value) Config.WallCheck = Value end,
 })
 
 Rayfield:Notify({
     Title = "MVSD Silent Aim",
-    Content = "Carregado! Hook no modulo RayCast do jogo.",
+    Content = "Carregado! Hook no módulo RayCast do jogo.",
     Duration = 5,
 })
