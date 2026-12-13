@@ -18,7 +18,6 @@ local CONFIG = {
 }
 
 local AIM_PARTS = {"Head", "HumanoidRootPart", "Random"}
-
 local running = false
 local rng = Random.new()
 
@@ -110,11 +109,17 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
 
     if CONFIG.SilentAim and not running and (RAY_METHODS[method] or RAY_OBJECT_METHODS[method]) then
         running = true
+        
+        -- ✅ TASK.SPAWN PRA NÃO TRAVAR A TELA!
         local hitPart = nil
-        if calculateChance(CONFIG.HitChance) then
-            hitPart = getClosestTarget()
-        end
-        running = false
+        task.spawn(function()
+            if calculateChance(CONFIG.HitChance) then
+                hitPart = getClosestTarget()
+            end
+            running = false
+        end)
+
+        task.wait()
 
         if hitPart then
             local cam = getCamera()
@@ -156,8 +161,8 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
--- ✅ LINK TROCADO JÁ, BIGODE!!!
-local Rayfield = loadstring(game:HttpGet('https://raw.githubusercontent.com/SiriusSoftwareLtd/Rayfield/main/source'))()
+-- ✅ LINK DA RAYFIELD SIRIUS.MENU!!!
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 
 local Window = Rayfield:CreateWindow({
     Name = "Silent Aim + FOV",
