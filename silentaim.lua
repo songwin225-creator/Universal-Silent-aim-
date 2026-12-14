@@ -4,7 +4,7 @@ local SilentAimSettings = {
     Enabled      = false,
     TeamCheck    = false,
     VisibleCheck = false,
-    TargetPart   = "Torso",
+    TargetPart   = "HumanoidRootPart",
     FOVRadius    = 130,
     FOVVisible   = false,
     HitChance    = 100,
@@ -20,6 +20,9 @@ local WorldToViewportPoint = Camera.WorldToViewportPoint
 local GetPartsObscuringTarget = Camera.GetPartsObscuringTarget
 local FindFirstChild = game.FindFirstChild
 local unpack = unpack or table.unpack
+
+-- Lógica de partes EXATA do script Averiias
+local ValidTargetParts = {"Head", "HumanoidRootPart"}
 
 --// FOV Circle
 local fov_circle = Drawing.new("Circle")
@@ -42,7 +45,21 @@ local function getScreenCenter()
     return Vector2.new(vp.X / 2, vp.Y / 2)
 end
 
---// SELEÇÃO DE ALVO (Lógica robusta + Correção R6/R15 para o Torso)
+--// WALL CHECK (Lógica EXATA do script Averiias)
+local function IsPlayerVisible(Player)
+    local PlayerCharacter = Player.Character
+    local LocalPlayerCharacter = LocalPlayer.Character
+    if not (PlayerCharacter and LocalPlayerCharacter) then return false end
+    
+    -- Tenta achar a parte alvo, se não achar, cai no HumanoidRootPart (fallback seguro)
+    local PlayerRoot = FindFirstChild(PlayerCharacter, SilentAimSettings.TargetPart) or FindFirstChild(PlayerCharacter, "HumanoidRootPart")
+    if not PlayerRoot then return false end 
+    
+    local Obscuring = GetPartsObscuringTarget(Camera, {PlayerRoot.Position}, PlayerCharacter:GetDescendants())
+    return #Obscuring == 0
+end
+
+--// SELEÇÃO DE ALVO (Lógica EXATA do script Averiias)
 local function getClosestPlayer()
     local ClosestPart = nil
     local ClosestDist = math.huge
@@ -56,34 +73,22 @@ local function getClosestPlayer()
                     local Humanoid = FindFirstChild(Character, "Humanoid")
                     if Humanoid and Humanoid.Health > 0 then
                         
-                        -- 1. Define qual parte procurar
-                        local PartName = SilentAimSettings.TargetPart
-                        
-                        if PartName == "Random" then
-                            PartName = (math.random(1, 2) == 1) and "Head" or "HumanoidRootPart"
-                        elseif PartName == "Torso" then
-                            -- A mágica: Se for R15, usa UpperTorso. Se for R6, usa Torso.
-                            PartName = Character:FindFirstChild("UpperTorso") and "UpperTorso" or "Torso"
+                        -- Verifica parede antes de calcular distância (mais leve)
+                        if SilentAimSettings.VisibleCheck and not IsPlayerVisible(Player) then
+                            continue
                         end
 
-                        -- 2. Tenta achar a parte
-                        local AimPart = Character:FindFirstChild(PartName)
-
-                        -- 3. Garante que é uma parte física real
-                        if AimPart and AimPart:IsA("BasePart") then
-                            
-                            -- WallCheck Nativo (Leve e sem lag)
-                            if SilentAimSettings.VisibleCheck then
-                                local Obscuring = GetPartsObscuringTarget(Camera, {AimPart.Position}, Character:GetDescendants())
-                                if #Obscuring > 0 then 
-                                    continue -- Tem parede, ignora esse jogador
-                                end
-                            end
-
-                            local ScreenPos, OnScreen = WorldToViewportPoint(Camera, AimPart.Position)
-                            if OnScreen then
-                                local Distance = (Center - Vector2.new(ScreenPos.X, ScreenPos.Y)).Magnitude
-                                if Distance <= SilentAimSettings.FOVRadius and Distance < ClosestDist then
+                        -- Calcula a distância baseada no HumanoidRootPart (padrão Averiias para consistência)
+                        local ScreenPos, OnScreen = WorldToViewportPoint(Camera, Character.HumanoidRootPart.Position)
+                        if OnScreen then
+                            local Distance = (Center - Vector2.new(ScreenPos.X, ScreenPos.Y)).Magnitude
+                            if Distance <= SilentAimSettings.FOVRadius and Distance < ClosestDist then
+                                
+                                -- Lógica EXATA de seleção de parte do Averiias:
+                                local AimPart = (SilentAimSettings.TargetPart == "Random" and Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]) or Character[SilentAimSettings.TargetPart]
+                                
+                                -- Garante que é uma parte física antes de retornar
+                                if AimPart and AimPart:IsA("BasePart") then
                                     ClosestDist = Distance
                                     ClosestPart = AimPart
                                 end
@@ -97,14 +102,14 @@ local function getClosestPlayer()
     return ClosestPart
 end
 
---// ====== HOOK (Lógica de Raycast do script que você mandou + Proteção) ======
+--// ====== HOOK (Raycast do Averiias + Proteção Anti-Crash) ======
 local oldNamecall
-local inHook = false -- CRÍTICO: Impede o jogo de fechar por loop infinito
+local inHook = false -- CRÍTICO: Impede loop infinito e crash do jogo
 
 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local Method = getnamecallmethod()
 
-    -- Só interceptamos Raycast, como você pediu
+    -- Só interceptamos Raycast
     if Method ~= "Raycast" then return oldNamecall(...) end
     if not SilentAimSettings.Enabled then return oldNamecall(...) end
     if inHook then return oldNamecall(...) end -- Segurança anti-crash
@@ -129,13 +134,13 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
 
     if not ok or not HitPart then return oldNamecall(...) end
 
-    -- === AQUI ESTÁ A LÓGICA DE RAYCAST DO SCRIPT QUE VOCÊ MANDEU ===
+    -- === LÓGICA DE RAYCAST EXATA DO SCRIPT AVERIIAS ===
     if typeof(Arguments[2]) == "Vector3" and typeof(Arguments[3]) == "Vector3" then
         -- Pega a origem do tiro e estica o raio direto para a parte do inimigo com força total (1000)
         Arguments[3] = (HitPart.Position - Arguments[2]).Unit * 1000
         return oldNamecall(unpack(Arguments))
     end
-    -- ================================================================
+    -- ==================================================
 
     return oldNamecall(...)
 end))
@@ -153,7 +158,7 @@ local Window = Rayfield:CreateWindow({
 local MainTab = Window:CreateTab("Silent Aim", 4483362458)
 
 MainTab:CreateToggle({
-    Name = "Silent Aim", -- Nome limpo
+    Name = "Silent Aim", -- Nome limpo, sem (ON/OFF)
     CurrentValue = false,
     Flag = "SA_Enabled",
     Callback = function(Value) SilentAimSettings.Enabled = Value end,
@@ -161,8 +166,8 @@ MainTab:CreateToggle({
 
 MainTab:CreateDropdown({
     Name = "Aim Part",
-    Options = { "Head", "Torso", "Random" }, -- Apenas os 3 que você pediu
-    CurrentOption = "Torso",
+    Options = { "Head", "HumanoidRootPart", "Random" }, -- Opções EXATAS do script Averiias
+    CurrentOption = "HumanoidRootPart",
     Flag = "SA_Part",
     Callback = function(Value) SilentAimSettings.TargetPart = Value end,
 })
@@ -200,7 +205,7 @@ MainTab:CreateToggle({
 })
 
 MainTab:CreateToggle({
-    Name = "WallCheck", -- Nome limpo
+    Name = "WallCheck", -- Nome limpo, sem (wall)
     CurrentValue = false,
     Flag = "SA_Visible",
     Callback = function(Value) SilentAimSettings.VisibleCheck = Value end,
