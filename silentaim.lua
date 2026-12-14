@@ -4,8 +4,7 @@ local SilentAimSettings = {
     Enabled      = false,
     TeamCheck    = false,
     VisibleCheck = false,
-    TargetPart   = "HumanoidRootPart",
-    Method       = "Raycast",
+    TargetPart   = "Torso",
     FOVRadius    = 130,
     FOVVisible   = false,
     HitChance    = 100,
@@ -21,9 +20,6 @@ local WorldToViewportPoint = Camera.WorldToViewportPoint
 local GetPartsObscuringTarget = Camera.GetPartsObscuringTarget
 local FindFirstChild = game.FindFirstChild
 local unpack = unpack or table.unpack
-
--- Para o "Random", usamos as partes que sempre existem e registram dano
-local ValidTargetParts = { "Head", "HumanoidRootPart" }
 
 --// FOV Circle
 local fov_circle = Drawing.new("Circle")
@@ -46,29 +42,9 @@ local function getScreenCenter()
     return Vector2.new(vp.X / 2, vp.Y / 2)
 end
 
-local function IsPlayerVisible(Player)
-    local PlayerCharacter = Player.Character
-    local LocalPlayerCharacter = LocalPlayer.Character
-    if not (PlayerCharacter and LocalPlayerCharacter) then return false end
-
-    -- Busca a parte alvo, com fallback para garantir que ache algo
-    local TargetName = SilentAimSettings.TargetPart
-    local PlayerRoot = FindFirstChild(PlayerCharacter, TargetName) 
-                    or FindFirstChild(PlayerCharacter, "UpperTorso") 
-                    or FindFirstChild(PlayerCharacter, "Torso") 
-                    or FindFirstChild(PlayerCharacter, "HumanoidRootPart")
-                    
-    if not PlayerRoot then return false end
-
-    local Obscuring = GetPartsObscuringTarget(Camera,
-        { PlayerRoot.Position },
-        { LocalPlayerCharacter, PlayerCharacter })
-    return #Obscuring == 0
-end
-
+--// SELEÇÃO DE ALVO (Lógica robusta + Correção R6/R15 para o Torso)
 local function getClosestPlayer()
-    if not SilentAimSettings.TargetPart then return nil end
-    local ClosestPart
+    local ClosestPart = nil
     local ClosestDist = math.huge
     local Center = getScreenCenter()
 
@@ -80,29 +56,36 @@ local function getClosestPlayer()
                     local Humanoid = FindFirstChild(Character, "Humanoid")
                     if Humanoid and Humanoid.Health > 0 then
                         
-                        -- Lógica de seleção de parte (Corrigida para R6 e R15)
-                        local AimPart
-                        if SilentAimSettings.TargetPart == "Random" then
-                            AimPart = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
-                        elseif SilentAimSettings.TargetPart == "Torso" then
-                            -- Tenta achar Torso (R6), se não, UpperTorso (R15), se não, HRP
-                            AimPart = Character:FindFirstChild("Torso") or Character:FindFirstChild("UpperTorso") or Character:FindFirstChild("HumanoidRootPart")
-                        else
-                            AimPart = Character[SilentAimSettings.TargetPart] or Character:FindFirstChild("HumanoidRootPart")
+                        -- 1. Define qual parte procurar
+                        local PartName = SilentAimSettings.TargetPart
+                        
+                        if PartName == "Random" then
+                            PartName = (math.random(1, 2) == 1) and "Head" or "HumanoidRootPart"
+                        elseif PartName == "Torso" then
+                            -- A mágica: Se for R15, usa UpperTorso. Se for R6, usa Torso.
+                            PartName = Character:FindFirstChild("UpperTorso") and "UpperTorso" or "Torso"
                         end
 
-                        -- Garante que é uma parte física real antes de tentar mirar
+                        -- 2. Tenta achar a parte
+                        local AimPart = Character:FindFirstChild(PartName)
+
+                        -- 3. Garante que é uma parte física real
                         if AimPart and AimPart:IsA("BasePart") then
-                            local ScreenPosition, OnScreen = WorldToViewportPoint(Camera, AimPart.Position)
+                            
+                            -- WallCheck Nativo (Leve e sem lag)
+                            if SilentAimSettings.VisibleCheck then
+                                local Obscuring = GetPartsObscuringTarget(Camera, {AimPart.Position}, Character:GetDescendants())
+                                if #Obscuring > 0 then 
+                                    continue -- Tem parede, ignora esse jogador
+                                end
+                            end
+
+                            local ScreenPos, OnScreen = WorldToViewportPoint(Camera, AimPart.Position)
                             if OnScreen then
-                                local Distance = (Center - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
+                                local Distance = (Center - Vector2.new(ScreenPos.X, ScreenPos.Y)).Magnitude
                                 if Distance <= SilentAimSettings.FOVRadius and Distance < ClosestDist then
-                                    if SilentAimSettings.VisibleCheck and not IsPlayerVisible(Player) then
-                                        -- Bloqueado por parede, ignora
-                                    else
-                                        ClosestDist = Distance
-                                        ClosestPart = AimPart
-                                    end
+                                    ClosestDist = Distance
+                                    ClosestPart = AimPart
                                 end
                             end
                         end
@@ -114,28 +97,29 @@ local function getClosestPlayer()
     return ClosestPart
 end
 
---// ====== HOOK ======
-local ValidMethods = {
-    Raycast = true,
-    FindPartOnRay = true,
-    FindPartOnRayWithIgnoreList = true,
-    FindPartOnRayWithWhitelist = true,
-}
-
+--// ====== HOOK (Lógica de Raycast do script que você mandou + Proteção) ======
 local oldNamecall
-local inHook = false -- Impede crash por loop infinito
+local inHook = false -- CRÍTICO: Impede o jogo de fechar por loop infinito
 
 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local Method = getnamecallmethod()
 
-    if not ValidMethods[Method] then return oldNamecall(...) end
+    -- Só interceptamos Raycast, como você pediu
+    if Method ~= "Raycast" then return oldNamecall(...) end
     if not SilentAimSettings.Enabled then return oldNamecall(...) end
-    if inHook then return oldNamecall(...) end
+    if inHook then return oldNamecall(...) end -- Segurança anti-crash
 
     local Arguments = {...}
     if Arguments[1] ~= workspace then return oldNamecall(...) end
 
-    if math.random() > SilentAimSettings.HitChance / 100 then
+    -- Proteção da Câmera: Se o raio nasce na câmera, é o Roblox checando parede. Não mexemos.
+    local origin = typeof(Arguments[2]) == "Vector3" and Arguments[2] or (typeof(Arguments[2]) == "Ray" and Arguments[2].Origin)
+    if origin and (origin - Camera.CFrame.Position).Magnitude < 3.0 then
+        return oldNamecall(...)
+    end
+
+    -- Hit Chance
+    if math.random() > SilentAimSettings.HitChance then
         return oldNamecall(...)
     end
 
@@ -145,24 +129,18 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
 
     if not ok or not HitPart then return oldNamecall(...) end
 
-    -- Redirecionamento exato que funcionava
-    if Method == "Raycast" then
-        if typeof(Arguments[2]) == "Vector3" and typeof(Arguments[3]) == "Vector3" then
-            Arguments[3] = (HitPart.Position - Arguments[2]).Unit * 1000
-            return oldNamecall(unpack(Arguments))
-        end
-    else
-        if typeof(Arguments[2]) == "Ray" then
-            local A_Ray = Arguments[2]
-            Arguments[2] = Ray.new(A_Ray.Origin, (HitPart.Position - A_Ray.Origin).Unit * 1000)
-            return oldNamecall(unpack(Arguments))
-        end
+    -- === AQUI ESTÁ A LÓGICA DE RAYCAST DO SCRIPT QUE VOCÊ MANDEU ===
+    if typeof(Arguments[2]) == "Vector3" and typeof(Arguments[3]) == "Vector3" then
+        -- Pega a origem do tiro e estica o raio direto para a parte do inimigo com força total (1000)
+        Arguments[3] = (HitPart.Position - Arguments[2]).Unit * 1000
+        return oldNamecall(unpack(Arguments))
     end
+    -- ================================================================
 
     return oldNamecall(...)
 end))
 
---// ====== UI ======
+--// ====== UI (Rayfield com nomes limpos) ======
 local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 
 local Window = Rayfield:CreateWindow({
@@ -175,7 +153,7 @@ local Window = Rayfield:CreateWindow({
 local MainTab = Window:CreateTab("Silent Aim", 4483362458)
 
 MainTab:CreateToggle({
-    Name = "Silent Aim", -- Nome corrigido
+    Name = "Silent Aim", -- Nome limpo
     CurrentValue = false,
     Flag = "SA_Enabled",
     Callback = function(Value) SilentAimSettings.Enabled = Value end,
@@ -183,18 +161,10 @@ MainTab:CreateToggle({
 
 MainTab:CreateDropdown({
     Name = "Aim Part",
-    Options = { "Head", "Torso", "Random" },
+    Options = { "Head", "Torso", "Random" }, -- Apenas os 3 que você pediu
     CurrentOption = "Torso",
     Flag = "SA_Part",
     Callback = function(Value) SilentAimSettings.TargetPart = Value end,
-})
-
-MainTab:CreateDropdown({
-    Name = "Metodo de tiro",
-    Options = { "Raycast", "FindPartOnRay" },
-    CurrentOption = "Raycast",
-    Flag = "SA_Method",
-    Callback = function(Value) SilentAimSettings.Method = Value end,
 })
 
 MainTab:CreateSlider({
@@ -230,7 +200,7 @@ MainTab:CreateToggle({
 })
 
 MainTab:CreateToggle({
-    Name = "WallCheck", -- Nome corrigido
+    Name = "WallCheck", -- Nome limpo
     CurrentValue = false,
     Flag = "SA_Visible",
     Callback = function(Value) SilentAimSettings.VisibleCheck = Value end,
