@@ -21,7 +21,6 @@ local GetPartsObscuringTarget = Camera.GetPartsObscuringTarget
 local FindFirstChild = game.FindFirstChild
 local unpack = unpack or table.unpack
 
--- Lógica de partes EXATA do script Averiias
 local ValidTargetParts = {"Head", "HumanoidRootPart"}
 
 --// FOV Circle
@@ -45,21 +44,20 @@ local function getScreenCenter()
     return Vector2.new(vp.X / 2, vp.Y / 2)
 end
 
---// WALL CHECK (Lógica EXATA do script Averiias)
+--// WALL CHECK (Leve e nativo, não interfere no hook)
 local function IsPlayerVisible(Player)
     local PlayerCharacter = Player.Character
     local LocalPlayerCharacter = LocalPlayer.Character
     if not (PlayerCharacter and LocalPlayerCharacter) then return false end
     
-    -- Tenta achar a parte alvo, se não achar, cai no HumanoidRootPart (fallback seguro)
-    local PlayerRoot = FindFirstChild(PlayerCharacter, SilentAimSettings.TargetPart) or FindFirstChild(PlayerCharacter, "HumanoidRootPart")
+    local PlayerRoot = FindFirstChild(PlayerCharacter, "HumanoidRootPart")
     if not PlayerRoot then return false end 
     
     local Obscuring = GetPartsObscuringTarget(Camera, {PlayerRoot.Position}, PlayerCharacter:GetDescendants())
     return #Obscuring == 0
 end
 
---// SELEÇÃO DE ALVO (Lógica EXATA do script Averiias)
+--// SELEÇÃO DE ALVO (Lógica Averiias, à prova de falhas)
 local function getClosestPlayer()
     local ClosestPart = nil
     local ClosestDist = math.huge
@@ -73,25 +71,39 @@ local function getClosestPlayer()
                     local Humanoid = FindFirstChild(Character, "Humanoid")
                     if Humanoid and Humanoid.Health > 0 then
                         
-                        -- Verifica parede antes de calcular distância (mais leve)
+                        -- 1. Verifica parede primeiro (mais leve)
                         if SilentAimSettings.VisibleCheck and not IsPlayerVisible(Player) then
                             continue
                         end
 
-                        -- Calcula a distância baseada no HumanoidRootPart (padrão Averiias para consistência)
-                        local ScreenPos, OnScreen = WorldToViewportPoint(Camera, Character.HumanoidRootPart.Position)
+                        -- 2. Calcula distância sempre pelo HumanoidRootPart (padrão Averiias)
+                        local HRP = FindFirstChild(Character, "HumanoidRootPart")
+                        if not HRP then continue end
+
+                        local ScreenPos, OnScreen = WorldToViewportPoint(Camera, HRP.Position)
                         if OnScreen then
                             local Distance = (Center - Vector2.new(ScreenPos.X, ScreenPos.Y)).Magnitude
                             if Distance <= SilentAimSettings.FOVRadius and Distance < ClosestDist then
                                 
-                                -- Lógica EXATA de seleção de parte do Averiias:
-                                local AimPart = (SilentAimSettings.TargetPart == "Random" and Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]) or Character[SilentAimSettings.TargetPart]
-                                
-                                -- Garante que é uma parte física antes de retornar
-                                if AimPart and AimPart:IsA("BasePart") then
-                                    ClosestDist = Distance
-                                    ClosestPart = AimPart
+                                -- 3. Define a parte do tiro com fallback automático (NUNCA retorna nil)
+                                local AimPart = nil
+                                if SilentAimSettings.TargetPart == "Random" then
+                                    AimPart = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
+                                elseif SilentAimSettings.TargetPart == "Head" then
+                                    AimPart = FindFirstChild(Character, "Head")
+                                elseif SilentAimSettings.TargetPart == "Torso" then
+                                    AimPart = FindFirstChild(Character, "UpperTorso") or FindFirstChild(Character, "Torso")
+                                else
+                                    AimPart = FindFirstChild(Character, SilentAimSettings.TargetPart)
                                 end
+
+                                -- Fallback de segurança: se a parte escolhida não existir, usa o HRP
+                                if not AimPart or not AimPart:IsA("BasePart") then
+                                    AimPart = HRP
+                                end
+
+                                ClosestDist = Distance
+                                ClosestPart = AimPart
                             end
                         end
                     end
@@ -102,29 +114,22 @@ local function getClosestPlayer()
     return ClosestPart
 end
 
---// ====== HOOK (Raycast do Averiias + Proteção Anti-Crash) ======
+--// ====== HOOK (Puro, sem bloquear a câmera em 1ª pessoa) ======
 local oldNamecall
-local inHook = false -- CRÍTICO: Impede loop infinito e crash do jogo
+local inHook = false -- ÚNICA proteção necessária para não crashar
 
 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local Method = getnamecallmethod()
 
-    -- Só interceptamos Raycast
     if Method ~= "Raycast" then return oldNamecall(...) end
     if not SilentAimSettings.Enabled then return oldNamecall(...) end
-    if inHook then return oldNamecall(...) end -- Segurança anti-crash
+    if inHook then return oldNamecall(...) end
 
     local Arguments = {...}
     if Arguments[1] ~= workspace then return oldNamecall(...) end
 
-    -- Proteção da Câmera: Se o raio nasce na câmera, é o Roblox checando parede. Não mexemos.
-    local origin = typeof(Arguments[2]) == "Vector3" and Arguments[2] or (typeof(Arguments[2]) == "Ray" and Arguments[2].Origin)
-    if origin and (origin - Camera.CFrame.Position).Magnitude < 3.0 then
-        return oldNamecall(...)
-    end
-
-    -- Hit Chance
-    if math.random() > SilentAimSettings.HitChance then
+    -- Hit Chance correto (0 a 100)
+    if math.random(1, 100) > SilentAimSettings.HitChance then
         return oldNamecall(...)
     end
 
@@ -134,18 +139,17 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
 
     if not ok or not HitPart then return oldNamecall(...) end
 
-    -- === LÓGICA DE RAYCAST EXATA DO SCRIPT AVERIIAS ===
+    -- === LÓGICA DE RAYCAST EXATA DO AVERIIAS ===
     if typeof(Arguments[2]) == "Vector3" and typeof(Arguments[3]) == "Vector3" then
-        -- Pega a origem do tiro e estica o raio direto para a parte do inimigo com força total (1000)
         Arguments[3] = (HitPart.Position - Arguments[2]).Unit * 1000
         return oldNamecall(unpack(Arguments))
     end
-    -- ==================================================
+    -- ===========================================
 
     return oldNamecall(...)
 end))
 
---// ====== UI (Rayfield com nomes limpos) ======
+--// ====== UI ======
 local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 
 local Window = Rayfield:CreateWindow({
@@ -158,7 +162,7 @@ local Window = Rayfield:CreateWindow({
 local MainTab = Window:CreateTab("Silent Aim", 4483362458)
 
 MainTab:CreateToggle({
-    Name = "Silent Aim", -- Nome limpo, sem (ON/OFF)
+    Name = "Silent Aim",
     CurrentValue = false,
     Flag = "SA_Enabled",
     Callback = function(Value) SilentAimSettings.Enabled = Value end,
@@ -166,7 +170,7 @@ MainTab:CreateToggle({
 
 MainTab:CreateDropdown({
     Name = "Aim Part",
-    Options = { "Head", "HumanoidRootPart", "Random" }, -- Opções EXATAS do script Averiias
+    Options = { "Head", "HumanoidRootPart", "Random" },
     CurrentOption = "HumanoidRootPart",
     Flag = "SA_Part",
     Callback = function(Value) SilentAimSettings.TargetPart = Value end,
@@ -205,7 +209,7 @@ MainTab:CreateToggle({
 })
 
 MainTab:CreateToggle({
-    Name = "WallCheck", -- Nome limpo, sem (wall)
+    Name = "WallCheck",
     CurrentValue = false,
     Flag = "SA_Visible",
     Callback = function(Value) SilentAimSettings.VisibleCheck = Value end,
