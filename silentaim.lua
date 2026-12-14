@@ -1,5 +1,4 @@
 --// UNIVERSAL SILENT AIM (LITE MOBILE) | Rayfield
---// Arma + faca | FOV fixo no centro | filtro anti-bug de camera
 if not game:IsLoaded() then game.Loaded:Wait() end
 
 local SilentAimSettings = {
@@ -47,8 +46,7 @@ local function getScreenCenter()
     return Vector2.new(vp.X / 2, vp.Y / 2)
 end
 
---// so redireciona raio que sai perto do MEU personagem (tiro)
---// raios da CAMERA (oclusao/zoom) passam reto => sem bug de zoom na parede
+--// ✅ FILTRO DE ORIGEM: só redireciona raio que sai do MEU personagem!
 local function isFromMyCharacter(origin)
     local char = LocalPlayer.Character
     if not char then return false end
@@ -57,6 +55,7 @@ local function isFromMyCharacter(origin)
     return (origin - hrp.Position).Magnitude <= 10
 end
 
+--// ✅ CORRIGIDO: só passa PONTOS (Vector3), não instâncias!
 local function IsPlayerVisible(Player)
     local PlayerCharacter = Player.Character
     local LocalPlayerCharacter = LocalPlayer.Character
@@ -66,8 +65,11 @@ local function IsPlayerVisible(Player)
         or FindFirstChild(PlayerCharacter, "HumanoidRootPart")
     if not PlayerRoot then return false end
 
+    local LocalHRP = LocalPlayerCharacter:FindFirstChild("HumanoidRootPart")
+    if not LocalHRP then return false end
+
     local Obscuring = GetPartsObscuringTarget(Camera,
-        { PlayerRoot.Position, LocalPlayerCharacter, PlayerCharacter },
+        { PlayerRoot.Position, LocalHRP.Position },
         { LocalPlayerCharacter, PlayerCharacter })
     return #Obscuring == 0
 end
@@ -85,18 +87,15 @@ local function getClosestPlayer()
                     if not (SilentAimSettings.VisibleCheck and not IsPlayerVisible(Player)) then
                         local Humanoid = FindFirstChild(Character, "Humanoid")
                         if Humanoid and Humanoid.Health > 0 then
-                            local HRP = FindFirstChild(Character, "HumanoidRootPart")
-                            if HRP then
-                                local ScreenPosition, OnScreen =
-                                    WorldToViewportPoint(Camera, HRP.Position)
-                                if OnScreen then
-                                    local Distance = (Center - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
-                                    if Distance <= SilentAimSettings.FOVRadius then
-                                        if SilentAimSettings.TargetPart == "Random" then
-                                            Closest = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
-                                        else
-                                            Closest = Character[SilentAimSettings.TargetPart] or HRP
-                                        end
+                            local ScreenPosition, OnScreen =
+                                WorldToViewportPoint(Camera, Character.HumanoidRootPart.Position)
+                            if OnScreen then
+                                local Distance = (Center - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
+                                if Distance <= SilentAimSettings.FOVRadius then
+                                    if SilentAimSettings.TargetPart == "Random" then
+                                        Closest = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
+                                    else
+                                        Closest = Character[SilentAimSettings.TargetPart] or Character.HumanoidRootPart
                                     end
                                 end
                             end
@@ -109,7 +108,7 @@ local function getClosestPlayer()
     return Closest
 end
 
---// ====== HOOK (filtro de metodo na primeira linha + filtro de origem) ======
+--// ====== HOOK (otimizado + filtro de origem) ======
 local ValidMethods = {
     Raycast = true,
     FindPartOnRay = true,
@@ -121,7 +120,7 @@ local oldNamecall
 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local Method = getnamecallmethod()
 
-    -- saida instantanea: 99% das chamadas nao passam daqui
+    -- saída instantânea: 99% das chamadas não passam daqui
     if not ValidMethods[Method] then
         return oldNamecall(...)
     end
@@ -135,13 +134,12 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
         return oldNamecall(...)
     end
 
-    -- HitChance
+    -- HitChance com random reutilizado (sem criar objeto novo a cada tiro)
     if math.random() > SilentAimSettings.HitChance / 100 then
         return oldNamecall(...)
     end
 
-    -- FILTRO DE ORIGEM: so redireciona raio que sai do MEU personagem.
-    -- Raios da camera (oclusao/zoom) passam reto => fim do bug de zoom na parede
+    -- ✅ FILTRO DE ORIGEM: só redireciona se sair do meu personagem!
     local rayOrigin
     if Method == "Raycast" and typeof(Arguments[2]) == "Vector3" then
         rayOrigin = Arguments[2]
@@ -158,11 +156,13 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     end
 
     if Method == "Raycast" then
+        -- workspace:Raycast(origin, direction, params)
         if typeof(Arguments[2]) == "Vector3" and typeof(Arguments[3]) == "Vector3" then
             Arguments[3] = (HitPart.Position - Arguments[2]).Unit * 1000
             return oldNamecall(unpack(Arguments))
         end
     else
+        -- FindPartOnRay(ray, ...)
         if typeof(Arguments[2]) == "Ray" then
             local A_Ray = Arguments[2]
             Arguments[2] = Ray.new(A_Ray.Origin, (HitPart.Position - A_Ray.Origin).Unit * 1000)
@@ -179,12 +179,13 @@ local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 local Window = Rayfield:CreateWindow({
     Name = "Silent Aim",
     LoadingTitle = "Silent Aim",
-    LoadingSubtitle = "",
+    LoadingSubtitle = "Lite Mobile",
     ConfigurationSaving = { Enabled = false }
 })
 
 local MainTab = Window:CreateTab("Silent Aim", 4483362458)
 
+--// ✅ TIRAMOS O (ON/OFF)
 MainTab:CreateToggle({
     Name = "Silent Aim",
     CurrentValue = false,
@@ -197,7 +198,14 @@ MainTab:CreateDropdown({
     Options = { "Head", "HumanoidRootPart", "Random" },
     CurrentOption = "HumanoidRootPart",
     Flag = "SA_Part",
-    Callback = function(Value) SilentAimSettings.TargetPart = Value end,
+    Callback = function(Value)
+        --// ✅ CORRIGIDO: Rayfield retorna tabela, pega o primeiro valor!
+        if typeof(Value) == "table" then
+            SilentAimSettings.TargetPart = Value[1]
+        else
+            SilentAimSettings.TargetPart = Value
+        end
+    end,
 })
 
 MainTab:CreateDropdown({
@@ -205,7 +213,13 @@ MainTab:CreateDropdown({
     Options = { "Raycast", "FindPartOnRay" },
     CurrentOption = "Raycast",
     Flag = "SA_Method",
-    Callback = function(Value) SilentAimSettings.Method = Value end,
+    Callback = function(Value)
+        if typeof(Value) == "table" then
+            SilentAimSettings.Method = Value[1]
+        else
+            SilentAimSettings.Method = Value
+        end
+    end,
 })
 
 MainTab:CreateSlider({
@@ -245,10 +259,4 @@ MainTab:CreateToggle({
     CurrentValue = false,
     Flag = "SA_Visible",
     Callback = function(Value) SilentAimSettings.VisibleCheck = Value end,
-})
-
-Rayfield:Notify({
-    Title = "Silent Aim",
-    Content = "Carregado! FOV fixo no centro da tela.",
-    Duration = 5,
 })
