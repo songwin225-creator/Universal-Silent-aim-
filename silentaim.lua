@@ -188,7 +188,7 @@ local function getClosestPlayer()
     return ClosestPart
 end
 
---================ HOOK ================
+--================ HOOK (COM PROTEÇÃO ANTI-RECURSÃO) ================
 local ValidMethods = {
     Raycast = true,
     FindPartOnRay = true,
@@ -197,11 +197,16 @@ local ValidMethods = {
 }
 
 local oldNamecall
+local inHook = false -- FLAG CRÍTICA: Impede loop infinito
+
 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local Method = getnamecallmethod()
 
     if not ValidMethods[Method] then return oldNamecall(...) end
     if not SilentAimSettings.Enabled then return oldNamecall(...) end
+    
+    -- PROTEÇÃO ANTI-RECURSÃO: Se já estamos no hook, não processa de novo
+    if inHook then return oldNamecall(...) end
 
     local Arguments = {...}
     if Arguments[1] ~= workspace then return oldNamecall(...) end
@@ -218,8 +223,12 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
         return oldNamecall(...)
     end
 
-    local HitPart = getClosestPlayer()
-    if not HitPart then return oldNamecall(...) end
+    -- ATIVA A FLAG antes de calcular o alvo
+    inHook = true
+    local ok, HitPart = pcall(getClosestPlayer)
+    inHook = false -- DESATIVA depois
+
+    if not ok or not HitPart then return oldNamecall(...) end
 
     if math.random() > SilentAimSettings.HitChance / 100 then
         return oldNamecall(...)
@@ -274,7 +283,7 @@ MainTab:CreateSlider({
     Name = "FOV (0-500)",
     Range = {0, 500},
     Increment = 5,
-    CurrentValue = 120,
+    CurrentValue = 130,
     Flag = "SA_FOV",
     Callback = function(Value) SilentAimSettings.FOVRadius = Value end,
 })
