@@ -50,7 +50,7 @@ local function getScreenCenter()
     return Vector2.new(vp.X / 2, vp.Y / 2)
 end
 
---================ WALL CHECK (Igual ao da V1) ================
+--================ WALL CHECK ================
 local visibilityCache = {}
 local debugParts = {}
 
@@ -140,16 +140,9 @@ LocalPlayer.CharacterAdded:Connect(function()
     visibilityCache = {}
 end)
 
---================ SELEÇÃO DE ALVO (OTIMIZADA PARA NÃO TRAVAR) ================
-local CachedTarget = nil
-
-RunService.RenderStepped:Connect(function()
-    if not SilentAimSettings.Enabled then
-        CachedTarget = nil
-        return
-    end
-
-    local ClosestPart = nil
+--================ SELEÇÃO DE ALVO ================
+local function getClosestPlayer()
+    local ClosestPart
     local ClosestDist = math.huge
     local Center = getScreenCenter()
 
@@ -160,30 +153,24 @@ RunService.RenderStepped:Connect(function()
                 if Character then
                     local Humanoid = FindFirstChild(Character, "Humanoid")
                     if Humanoid and Humanoid.Health > 0 then
+
                         local AimPart
-                        
-                        -- Proteção: Garante que a parte existe e é uma peça física (evita travar no "Head" se for acessório)
                         if SilentAimSettings.TargetPart == "Random" then
-                            local randomPartName = ValidTargetParts[math.random(1, #ValidTargetParts)]
-                            local part = Character:FindFirstChild(randomPartName)
-                            if part and part:IsA("BasePart") then AimPart = part end
+                            AimPart = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
                         else
-                            local part = Character:FindFirstChild(SilentAimSettings.TargetPart)
-                            if part and part:IsA("BasePart") then 
-                                AimPart = part 
-                            else
-                                -- Fallback seguro se a parte escolhida não for válida
-                                AimPart = Character:FindFirstChild("HumanoidRootPart") 
-                            end
+                            AimPart = Character[SilentAimSettings.TargetPart] or Character.HumanoidRootPart
                         end
 
                         if AimPart then
-                            local ScreenPosition, OnScreen = WorldToViewportPoint(Camera, AimPart.Position)
+                            local ScreenPosition, OnScreen =
+                                WorldToViewportPoint(Camera, AimPart.Position)
+
                             if OnScreen then
                                 local Distance = (Center - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
+
                                 if Distance <= SilentAimSettings.FOVRadius and Distance < ClosestDist then
                                     if SilentAimSettings.VisibleCheck and not IsPlayerVisible(Player) then
-                                        -- ignorado
+                                        -- bloqueado por parede, ignora
                                     else
                                         ClosestDist = Distance
                                         ClosestPart = AimPart
@@ -191,15 +178,17 @@ RunService.RenderStepped:Connect(function()
                                 end
                             end
                         end
+
                     end
                 end
             end
         end
     end
-    CachedTarget = ClosestPart
-end)
 
---================ HOOK (LÓGICA DA V1 + PROTEÇÃO SIMPLES DE CÂMERA) ================
+    return ClosestPart
+end
+
+--================ HOOK ================
 local ValidMethods = {
     Raycast = true,
     FindPartOnRay = true,
@@ -217,8 +206,7 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local Arguments = {...}
     if Arguments[1] ~= workspace then return oldNamecall(...) end
 
-    -- PROTEÇÃO SIMPLES: O raio da câmera é CURTO (distância até o jogador).
-    -- O raio da arma é LONGO. Se for menor que 15 studs, deixamos a câmera em paz.
+    -- Proteção da câmera
     local rayLength = 0
     if Method == "Raycast" and typeof(Arguments[2]) == "Vector3" and typeof(Arguments[3]) == "Vector3" then
         rayLength = Arguments[3].Magnitude
@@ -227,18 +215,16 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     end
 
     if rayLength > 0 and rayLength < 15 then
-        return oldNamecall(...) -- É a câmera, não mexe.
+        return oldNamecall(...)
     end
 
-    -- Pega o alvo já calculado (sem travar o jogo)
-    local HitPart = CachedTarget
+    local HitPart = getClosestPlayer()
     if not HitPart then return oldNamecall(...) end
 
     if math.random() > SilentAimSettings.HitChance / 100 then
         return oldNamecall(...)
     end
 
-    -- Lógica EXATA da sua Versão 1
     if Method == "Raycast" then
         if typeof(Arguments[2]) == "Vector3" and typeof(Arguments[3]) == "Vector3" then
             local dist = (HitPart.Position - Arguments[2]).Magnitude
@@ -263,7 +249,7 @@ local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 local Window = Rayfield:CreateWindow({
     Name = "Silent Aim",
     LoadingTitle = "Silent Aim",
-    LoadingSubtitle = "Versão 1 Estabilizada",
+    LoadingSubtitle = "",
     ConfigurationSaving = { Enabled = false }
 })
 
@@ -288,7 +274,7 @@ MainTab:CreateSlider({
     Name = "FOV (0-500)",
     Range = {0, 500},
     Increment = 5,
-    CurrentValue = 130,
+    CurrentValue = 120,
     Flag = "SA_FOV",
     Callback = function(Value) SilentAimSettings.FOVRadius = Value end,
 })
@@ -332,6 +318,6 @@ MainTab:CreateToggle({
 
 Rayfield:Notify({
     Title = "Silent Aim",
-    Content = "Carregado! Lógica V1 com estabilidade total.",
-    Duration = 5,
+    Content = "Script carregado.",
+    Duration = 3,
 })
