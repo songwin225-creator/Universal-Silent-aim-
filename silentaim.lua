@@ -1,4 +1,5 @@
 --// UNIVERSAL SILENT AIM (LITE MOBILE) | Rayfield
+--// Arma + faca | FOV fixo no centro | filtro anti-bug de camera
 if not game:IsLoaded() then game.Loaded:Wait() end
 
 local SilentAimSettings = {
@@ -46,6 +47,16 @@ local function getScreenCenter()
     return Vector2.new(vp.X / 2, vp.Y / 2)
 end
 
+--// so redireciona raio que sai perto do MEU personagem (tiro)
+--// raios da CAMERA (oclusao/zoom) passam reto => sem bug de zoom na parede
+local function isFromMyCharacter(origin)
+    local char = LocalPlayer.Character
+    if not char then return false end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return false end
+    return (origin - hrp.Position).Magnitude <= 10
+end
+
 local function IsPlayerVisible(Player)
     local PlayerCharacter = Player.Character
     local LocalPlayerCharacter = LocalPlayer.Character
@@ -74,15 +85,18 @@ local function getClosestPlayer()
                     if not (SilentAimSettings.VisibleCheck and not IsPlayerVisible(Player)) then
                         local Humanoid = FindFirstChild(Character, "Humanoid")
                         if Humanoid and Humanoid.Health > 0 then
-                            local ScreenPosition, OnScreen =
-                                WorldToViewportPoint(Camera, Character.HumanoidRootPart.Position)
-                            if OnScreen then
-                                local Distance = (Center - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
-                                if Distance <= SilentAimSettings.FOVRadius then
-                                    if SilentAimSettings.TargetPart == "Random" then
-                                        Closest = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
-                                    else
-                                        Closest = Character[SilentAimSettings.TargetPart] or Character.HumanoidRootPart
+                            local HRP = FindFirstChild(Character, "HumanoidRootPart")
+                            if HRP then
+                                local ScreenPosition, OnScreen =
+                                    WorldToViewportPoint(Camera, HRP.Position)
+                                if OnScreen then
+                                    local Distance = (Center - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
+                                    if Distance <= SilentAimSettings.FOVRadius then
+                                        if SilentAimSettings.TargetPart == "Random" then
+                                            Closest = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
+                                        else
+                                            Closest = Character[SilentAimSettings.TargetPart] or HRP
+                                        end
                                     end
                                 end
                             end
@@ -95,7 +109,7 @@ local function getClosestPlayer()
     return Closest
 end
 
---// ====== HOOK (otimizado: filtro de metodo na PRIMEIRA linha) ======
+--// ====== HOOK (filtro de metodo na primeira linha + filtro de origem) ======
 local ValidMethods = {
     Raycast = true,
     FindPartOnRay = true,
@@ -107,7 +121,7 @@ local oldNamecall
 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local Method = getnamecallmethod()
 
-    -- saída instantânea: 99% das chamadas não passam daqui
+    -- saida instantanea: 99% das chamadas nao passam daqui
     if not ValidMethods[Method] then
         return oldNamecall(...)
     end
@@ -121,8 +135,20 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
         return oldNamecall(...)
     end
 
-    -- HitChance com random reutilizado (sem criar objeto novo a cada tiro)
+    -- HitChance
     if math.random() > SilentAimSettings.HitChance / 100 then
+        return oldNamecall(...)
+    end
+
+    -- FILTRO DE ORIGEM: so redireciona raio que sai do MEU personagem.
+    -- Raios da camera (oclusao/zoom) passam reto => fim do bug de zoom na parede
+    local rayOrigin
+    if Method == "Raycast" and typeof(Arguments[2]) == "Vector3" then
+        rayOrigin = Arguments[2]
+    elseif typeof(Arguments[2]) == "Ray" then
+        rayOrigin = Arguments[2].Origin
+    end
+    if not rayOrigin or not isFromMyCharacter(rayOrigin) then
         return oldNamecall(...)
     end
 
@@ -132,13 +158,11 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     end
 
     if Method == "Raycast" then
-        -- workspace:Raycast(origin, direction, params)
         if typeof(Arguments[2]) == "Vector3" and typeof(Arguments[3]) == "Vector3" then
             Arguments[3] = (HitPart.Position - Arguments[2]).Unit * 1000
             return oldNamecall(unpack(Arguments))
         end
     else
-        -- FindPartOnRay(ray, ...)
         if typeof(Arguments[2]) == "Ray" then
             local A_Ray = Arguments[2]
             Arguments[2] = Ray.new(A_Ray.Origin, (HitPart.Position - A_Ray.Origin).Unit * 1000)
@@ -153,16 +177,16 @@ end))
 local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 
 local Window = Rayfield:CreateWindow({
-    Name = "Universal Silent Aim",
+    Name = "Silent Aim",
     LoadingTitle = "Silent Aim",
-    LoadingSubtitle = "Lite Mobile",
+    LoadingSubtitle = "",
     ConfigurationSaving = { Enabled = false }
 })
 
 local MainTab = Window:CreateTab("Silent Aim", 4483362458)
 
 MainTab:CreateToggle({
-    Name = "Silent Aim (ON/OFF)",
+    Name = "Silent Aim",
     CurrentValue = false,
     Flag = "SA_Enabled",
     Callback = function(Value) SilentAimSettings.Enabled = Value end,
@@ -221,4 +245,10 @@ MainTab:CreateToggle({
     CurrentValue = false,
     Flag = "SA_Visible",
     Callback = function(Value) SilentAimSettings.VisibleCheck = Value end,
+})
+
+Rayfield:Notify({
+    Title = "Silent Aim",
+    Content = "Carregado! FOV fixo no centro da tela.",
+    Duration = 5,
 })
