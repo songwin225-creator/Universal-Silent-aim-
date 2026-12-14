@@ -27,7 +27,7 @@ local WorldToViewportPoint = Camera.WorldToViewportPoint
 local FindFirstChild = game.FindFirstChild
 local unpack = unpack or table.unpack
 
-local ValidTargetParts = { "Head", "HumanoidRootPart" }
+local ValidTargetParts = { "Head", "HumanoidRootPart", "UpperTorso", "LowerTorso", "Torso", "Handle" }
 
 --// FOV Circle
 local fov_circle = Drawing.new("Circle")
@@ -50,7 +50,7 @@ local function getScreenCenter()
     return Vector2.new(vp.X / 2, vp.Y / 2)
 end
 
---================ WALL CHECK ================
+--================ WALL CHECK COMPLETO (COM DEBUG) ================
 local visibilityCache = {}
 local debugParts = {}
 
@@ -91,6 +91,7 @@ local function rayClear(targetChar, part)
     local rayDir = dir.Unit * (dist + WallCheckSettings.Tolerance)
     local hit = workspace:Raycast(origin, rayDir, params)
 
+    -- DEBUG DE RAIO (WallCheck Debug)
     if SilentAimSettings.WCDebug then
         local beam = Instance.new("Part")
         beam.Anchored = true
@@ -140,7 +141,7 @@ LocalPlayer.CharacterAdded:Connect(function()
     visibilityCache = {}
 end)
 
---================ SELEÇÃO DE ALVO ================
+--================ SELEÇÃO DE ALVO (VERSÃO 1 PURA) ================
 local function getClosestPlayer()
     local ClosestPart
     local ClosestDist = math.huge
@@ -188,7 +189,7 @@ local function getClosestPlayer()
     return ClosestPart
 end
 
---================ HOOK (COM PROTEÇÃO ANTI-RECURSÃO) ================
+--================ HOOK (VERSÃO 1 + inHook PARA NÃO CRASHAR) ================
 local ValidMethods = {
     Raycast = true,
     FindPartOnRay = true,
@@ -197,7 +198,7 @@ local ValidMethods = {
 }
 
 local oldNamecall
-local inHook = false -- FLAG CRÍTICA: Impede loop infinito
+local inHook = false -- CRÍTICO: Impede o jogo de fechar por loop infinito
 
 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local Method = getnamecallmethod()
@@ -205,13 +206,13 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     if not ValidMethods[Method] then return oldNamecall(...) end
     if not SilentAimSettings.Enabled then return oldNamecall(...) end
     
-    -- PROTEÇÃO ANTI-RECURSÃO: Se já estamos no hook, não processa de novo
+    -- PROTEÇÃO ANTI-RECURSÃO
     if inHook then return oldNamecall(...) end
 
     local Arguments = {...}
     if Arguments[1] ~= workspace then return oldNamecall(...) end
 
-    -- Proteção da câmera
+    -- Proteção básica da câmera (evita que o raycast de colisão da câmera seja redirecionado)
     local rayLength = 0
     if Method == "Raycast" and typeof(Arguments[2]) == "Vector3" and typeof(Arguments[3]) == "Vector3" then
         rayLength = Arguments[3].Magnitude
@@ -234,6 +235,7 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
         return oldNamecall(...)
     end
 
+    -- Lógica de redirecionamento da Versão 1
     if Method == "Raycast" then
         if typeof(Arguments[2]) == "Vector3" and typeof(Arguments[3]) == "Vector3" then
             local dist = (HitPart.Position - Arguments[2]).Magnitude
@@ -273,7 +275,7 @@ MainTab:CreateToggle({
 
 MainTab:CreateDropdown({
     Name = "Aim Part",
-    Options = { "Head", "HumanoidRootPart", "Random" },
+    Options = { "Head", "HumanoidRootPart", "UpperTorso", "LowerTorso", "Torso", "Handle", "Random" },
     CurrentOption = "HumanoidRootPart",
     Flag = "SA_Part",
     Callback = function(Value) SilentAimSettings.TargetPart = Value end,
