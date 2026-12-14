@@ -44,8 +44,6 @@ local function getScreenCenter()
 end
 
 --================ WALL CHECK (Método Nativo e Seguro) ================
--- Usamos GetPartsObscuringTarget porque ele NÃO dispara o evento __namecall, 
--- evitando qualquer conflito com o hook de Silent Aim.
 local function IsPlayerVisible(TargetCharacter, TargetPart)
     if not SilentAimSettings.VisibleCheck then return true end
     
@@ -59,7 +57,7 @@ local function IsPlayerVisible(TargetCharacter, TargetPart)
     return true -- Fallback seguro
 end
 
---================ SELEÇÃO DE ALVO ================
+--================ SELEÇÃO DE ALVO (À PROVA DE FALHAS) ================
 local function getClosestPlayer()
     local ClosestPart
     local ClosestDist = math.huge
@@ -75,12 +73,21 @@ local function getClosestPlayer()
                         local AimPart
                         
                         if SilentAimSettings.TargetPart == "Random" then
-                            AimPart = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
+                            local randomPart = ValidTargetParts[math.random(1, #ValidTargetParts)]
+                            AimPart = Character:FindFirstChild(randomPart)
                         else
-                            AimPart = Character[SilentAimSettings.TargetPart] or Character.HumanoidRootPart
+                            -- Busca a parte e verifica se ela é uma peça física real (BasePart)
+                            local part = Character:FindFirstChild(SilentAimSettings.TargetPart)
+                            if part and part:IsA("BasePart") then
+                                AimPart = part
+                            else
+                                -- Fallback automático e seguro se a parte não existir ou for inválida
+                                AimPart = Character:FindFirstChild("HumanoidRootPart")
+                            end
                         end
 
-                        if AimPart then
+                        -- Garante que só miramos em peças físicas válidas
+                        if AimPart and AimPart:IsA("BasePart") then
                             local ScreenPosition, OnScreen = WorldToViewportPoint(Camera, AimPart.Position)
 
                             if OnScreen then
@@ -103,7 +110,7 @@ local function getClosestPlayer()
     return ClosestPart
 end
 
---================ HOOK (O CORAÇÃO DA CORREÇÃO) ================
+--================ HOOK (COM FILTRO DE TAMANHO DE RAIO) ================
 local ValidMethods = {
     Raycast = true,
     FindPartOnRay = true,
@@ -112,7 +119,7 @@ local ValidMethods = {
 }
 
 local oldNamecall
-local inHook = false -- Previne loops infinitos
+local inHook = false
 
 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local Method = getnamecallmethod()
@@ -122,14 +129,29 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
 
     local Arguments = {...}
     
-    -- Aceita tanto 'workspace' (global) quanto 'Workspace' (serviço)
     if Arguments[1] ~= workspace and Arguments[1] ~= Workspace then 
         return oldNamecall(...) 
     end
 
     -- =================================================================
-    -- CORREÇÃO CRÍTICA: DETECÇÃO DE RAYCAST DA CÂMERA
+    -- CORREÇÃO CRÍTICA 1: FILTRO DE TAMANHO DO RAIO
     -- =================================================================
+    -- Raios da câmera do Roblox são CURTOS (geralmente < 30 studs).
+    -- Tiros de armas (hitscan) são LONGOS (geralmente > 100 studs).
+    -- Ignoramos raios curtos para preservar a câmera e evitar que ela se separe do boneco.
+    local rayLength = 0
+    if Method == "Raycast" and typeof(Arguments[2]) == "Vector3" and typeof(Arguments[3]) == "Vector3" then
+        rayLength = Arguments[3].Magnitude
+    elseif typeof(Arguments[2]) == "Ray" then
+        rayLength = Arguments[2].Direction.Magnitude
+    end
+
+    if rayLength > 0 and rayLength < 50 then
+        return oldNamecall(...) -- Deixa o raio da câmera passar sem ser modificado
+    end
+    -- =================================================================
+
+    -- CORREÇÃO CRÍTICA 2: DETECÇÃO DE ORIGEM DA CÂMERA (Camada extra de segurança)
     local origin = nil
     if Method == "Raycast" and typeof(Arguments[2]) == "Vector3" then
         origin = Arguments[2]
@@ -139,13 +161,10 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
 
     if origin then
         local camPos = Camera.CFrame.Position
-        -- Se a origem do raio está a menos de 2 studs da câmera, é o raycast de colisão da câmera.
-        -- Nós DEVEMOS ignorá-lo para a câmera não tremer ou travar na parede.
-        if (origin - camPos).Magnitude < 2.0 then
+        if (origin - camPos).Magnitude < 1.5 and rayLength < 100 then
             return oldNamecall(...)
         end
     end
-    -- =================================================================
 
     if inHook then return oldNamecall(...) end
 
@@ -161,15 +180,15 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
         return oldNamecall(...)
     end
 
-    -- Modifica o raio para acertar o alvo
+    -- Modifica o raio para acertar o alvo (com margem de penetração)
     if Method == "Raycast" and typeof(Arguments[2]) == "Vector3" and typeof(Arguments[3]) == "Vector3" then
         local dist = (HitPart.Position - Arguments[2]).Magnitude
-        Arguments[3] = (HitPart.Position - Arguments[2]).Unit * (dist + 50) -- +50 garante que atravesse
+        Arguments[3] = (HitPart.Position - Arguments[2]).Unit * (dist + 100)
         return oldNamecall(table.unpack(Arguments))
     elseif typeof(Arguments[2]) == "Ray" then
         local A_Ray = Arguments[2]
         local dist = (HitPart.Position - A_Ray.Origin).Magnitude
-        Arguments[2] = Ray.new(A_Ray.Origin, (HitPart.Position - A_Ray.Origin).Unit * (dist + 50))
+        Arguments[2] = Ray.new(A_Ray.Origin, (HitPart.Position - A_Ray.Origin).Unit * (dist + 100))
         return oldNamecall(table.unpack(Arguments))
     end
 
@@ -182,7 +201,7 @@ local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 local Window = Rayfield:CreateWindow({
     Name = "Universal Silent Aim",
     LoadingTitle = "Silent Aim",
-    LoadingSubtitle = "Fixed & Optimized",
+    LoadingSubtitle = "MVSD Fixed & Stabilized",
     ConfigurationSaving = { Enabled = false }
 })
 
@@ -244,6 +263,6 @@ MainTab:CreateToggle({
 
 Rayfield:Notify({
     Title = "Silent Aim",
-    Content = "Carregado com sucesso! Câmera corrigida.",
+    Content = "Carregado! Câmera e Tiro 100% estabilizados.",
     Duration = 5,
 })
