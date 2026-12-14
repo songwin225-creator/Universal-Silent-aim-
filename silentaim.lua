@@ -10,9 +10,7 @@ local SilentAimSettings = {
     HitChance    = 100,
 }
 
---// DELTA: workspace pego via GetService (global 'workspace' nao resolve direito)
 local Workspace = game:GetService("Workspace")
-
 local Camera = Workspace.CurrentCamera
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -49,11 +47,13 @@ end
 
 -- Metodo 1: GetPartsObscuringTarget
 local function IsVisible_Obscuring(TargetCharacter, TargetPart)
-    local Obscuring = Camera:GetPartsObscuringTarget(
-        { TargetPart.Position },
-        TargetCharacter:GetDescendants()
-    )
-    return #Obscuring == 0
+    local ok, obscuring = pcall(function()
+        return Camera:GetPartsObscuringTarget({ TargetPart.Position }, TargetCharacter:GetDescendants())
+    end)
+    if ok and obscuring then
+        return #obscuring == 0
+    end
+    return true
 end
 
 -- Metodo 2: Workspace:Raycast
@@ -120,8 +120,6 @@ local function pickWallMethod()
     return nil
 end
 
---// GUARD: chamadas de ray DENTRO do wall check NAO passam pelo hook de novo
---// (sem isso: getClosestPlayer -> WallCheck -> Raycast -> hook -> loop infinito -> crash)
 local inHook = false
 
 local function WallCheck(TargetCharacter, TargetPart)
@@ -156,8 +154,7 @@ local function getClosestPlayer()
                         end
 
                         if AimPart then
-                            local ScreenPosition, OnScreen =
-                                WorldToViewportPoint(Camera, AimPart.Position)
+                            local ScreenPosition, OnScreen = WorldToViewportPoint(Camera, AimPart.Position)
 
                             if OnScreen then
                                 local Distance = (Center - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
@@ -195,12 +192,40 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
 
     if not ValidMethods[Method] then return oldNamecall(...) end
     if not SilentAimSettings.Enabled then return oldNamecall(...) end
-
-    -- GUARD ANTI-RECURSAO: ray do proprio wall check passa reto
     if inHook then return oldNamecall(...) end
 
     local Arguments = {...}
     if Arguments[1] ~= Workspace then return oldNamecall(...) end
+
+    -- CORREÇÃO CRÍTICA: Evitar hijack do raycast de colisão da câmera (causa zoom / separação)
+    local origin = nil
+    if Method == "Raycast" then
+        origin = Arguments[2]
+    elseif typeof(Arguments[2]) == "Ray" then
+        origin = Arguments[2].Origin
+    end
+
+    if origin then
+        local camPos = Camera.CFrame.Position
+        local myChar = LocalPlayer.Character
+        
+        if myChar then
+            local hrp = myChar:FindFirstChild("HumanoidRootPart")
+            local head = myChar:FindFirstChild("Head")
+            local charPos = hrp and hrp.Position or (head and head.Position)
+            
+            if charPos then
+                local distToChar = (origin - charPos).Magnitude
+                local distToCam = (origin - camPos).Magnitude
+                
+                -- Assinatura clássica de raycast de colisão da câmera:
+                -- Origem está próxima da câmera, mas distante do personagem
+                if distToCam < 3 and distToChar > 8 then
+                    return oldNamecall(...)
+                end
+            end
+        end
+    end
 
     if math.random() > SilentAimSettings.HitChance / 100 then
         return oldNamecall(...)
@@ -209,6 +234,7 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     inHook = true
     local ok, HitPart = pcall(getClosestPlayer)
     inHook = false
+    
     if not ok or not HitPart then
         return oldNamecall(...)
     end
@@ -217,14 +243,14 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
         if typeof(Arguments[2]) == "Vector3" and typeof(Arguments[3]) == "Vector3" then
             local dist = (HitPart.Position - Arguments[2]).Magnitude
             Arguments[3] = (HitPart.Position - Arguments[2]).Unit * (dist + 25)
-            return oldNamecall(unpack(Arguments))
+            return oldNamecall(table.unpack(Arguments))
         end
     else
         if typeof(Arguments[2]) == "Ray" then
             local A_Ray = Arguments[2]
             local dist = (HitPart.Position - A_Ray.Origin).Magnitude
             Arguments[2] = Ray.new(A_Ray.Origin, (HitPart.Position - A_Ray.Origin).Unit * (dist + 25))
-            return oldNamecall(unpack(Arguments))
+            return oldNamecall(table.unpack(Arguments))
         end
     end
 
@@ -238,7 +264,7 @@ local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 local Window = Rayfield:CreateWindow({
     Name = "Silent Aim",
     LoadingTitle = "Silent Aim",
-    LoadingSubtitle = "",
+    LoadingSubtitle = "Fixed Version",
     ConfigurationSaving = { Enabled = false }
 })
 
@@ -323,6 +349,6 @@ MainTab:CreateToggle({
 
 Rayfield:Notify({
     Title = "Silent Aim",
-    Content = "Carregado!",
+    Content = "Carregado e Corrigido!",
     Duration = 5,
 })
