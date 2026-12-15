@@ -60,65 +60,28 @@ local function IsPlayerVisible(Player)
     return #Obscuring == 0
 end
 
---// CACHE PARA MODO RANDOM (Atualiza a cada 0.15 segundos)
-local CachedRandomPart = nil
-local LastRandomUpdate = 0
-local RANDOM_UPDATE_INTERVAL = 0.15
-
---// FUNÇÃO DE SELEÇÃO DE ALVO (OTIMIZADA)
 local function getClosestPlayer()
     if not SilentAimSettings.TargetPart then return nil end
-    
-    local Closest = nil
-    local Closest3DDistance = math.huge
+    local Closest
     local Center = getScreenCenter()
-
-    local myChar = LocalPlayer.Character
-    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-    if not myRoot then return nil end
-
-    -- CACHE COM TEMPORIZADOR: Sorteia a parte aleatória apenas a cada RANDOM_UPDATE_INTERVAL segundos
-    local currentTime = tick()
-    if SilentAimSettings.TargetPart == "Random" then
-        if currentTime - LastRandomUpdate >= RANDOM_UPDATE_INTERVAL then
-            CachedRandomPart = ValidTargetParts[math.random(1, #ValidTargetParts)]
-            LastRandomUpdate = currentTime
-        end
-    end
 
     for _, Player in next, GetPlayers(Players) do
         if Player ~= LocalPlayer then
             if not (SilentAimSettings.TeamCheck and Player.Team == LocalPlayer.Team) then
                 local Character = Player.Character
                 if Character then
-                    local Humanoid = Character:FindFirstChild("Humanoid")
-                    if Humanoid and Humanoid.Health > 0 then
-                        
-                        local AimPart
-                        if SilentAimSettings.TargetPart == "Random" then
-                            AimPart = Character:FindFirstChild(CachedRandomPart)
-                        else
-                            AimPart = Character:FindFirstChild(SilentAimSettings.TargetPart)
-                        end
-                        
-                        if not AimPart then
-                            AimPart = Character:FindFirstChild("HumanoidRootPart")
-                        end
-                        
-                        if AimPart then
-                            local ScreenPosition, OnScreen = WorldToViewportPoint(Camera, AimPart.Position)
-                            
+                    if not (SilentAimSettings.VisibleCheck and not IsPlayerVisible(Player)) then
+                        local Humanoid = FindFirstChild(Character, "Humanoid")
+                        if Humanoid and Humanoid.Health > 0 then
+                            local ScreenPosition, OnScreen =
+                                WorldToViewportPoint(Camera, Character.HumanoidRootPart.Position)
                             if OnScreen then
-                                local ScreenDistance = (Center - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
-                                
-                                if ScreenDistance <= SilentAimSettings.FOVRadius then
-                                    local Real3DDistance = (AimPart.Position - myRoot.Position).Magnitude
-                                    
-                                    if not SilentAimSettings.VisibleCheck or IsPlayerVisible(Player) then
-                                        if Real3DDistance < Closest3DDistance then
-                                            Closest = AimPart
-                                            Closest3DDistance = Real3DDistance
-                                        end
+                                local Distance = (Center - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
+                                if Distance <= SilentAimSettings.FOVRadius then
+                                    if SilentAimSettings.TargetPart == "Random" then
+                                        Closest = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
+                                    else
+                                        Closest = Character[SilentAimSettings.TargetPart] or Character.HumanoidRootPart
                                     end
                                 end
                             end
