@@ -58,7 +58,7 @@ local function IsPlayerVisible(Player)
     return #Obscuring == 0
 end
 
---// CACHE PARA MODO RANDOM (Evita flicker e melhora performance)
+--// CACHE PARA MODO RANDOM
 local CachedRandomPart = nil
 local LastRandomUpdate = 0
 local RANDOM_UPDATE_INTERVAL = 0.15
@@ -75,7 +75,6 @@ local function getClosestPlayer()
     local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
     if not myRoot then return nil end
 
-    -- Atualiza o cache do Random a cada 0.15s
     local currentTime = tick()
     if SilentAimSettings.TargetPart == "Random" then
         if currentTime - LastRandomUpdate >= RANDOM_UPDATE_INTERVAL then
@@ -92,7 +91,6 @@ local function getClosestPlayer()
                     local Humanoid = Character:FindFirstChild("Humanoid")
                     if Humanoid and Humanoid.Health > 0 then
                         
-                        -- Busca a parte alvo com segurança (sem crashar se não existir)
                         local AimPart
                         if SilentAimSettings.TargetPart == "Random" then
                             AimPart = Character:FindFirstChild(CachedRandomPart)
@@ -100,7 +98,6 @@ local function getClosestPlayer()
                             AimPart = Character:FindFirstChild(SilentAimSettings.TargetPart)
                         end
                         
-                        -- Fallback seguro
                         if not AimPart then
                             AimPart = Character:FindFirstChild("HumanoidRootPart")
                         end
@@ -111,13 +108,13 @@ local function getClosestPlayer()
                             if OnScreen then
                                 local ScreenDistance = (Center - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
                                 
-                                -- FOV RÍGIDO: ignora imediatamente se estiver fora do círculo
+                                -- FOV RÍGIDO
                                 if ScreenDistance <= SilentAimSettings.FOVRadius then
                                     
-                                    -- Distância 3D real para priorizar quem está fisicamente mais perto de você
+                                    -- Distância 3D real
                                     local Real3DDistance = (AimPart.Position - myRoot.Position).Magnitude
                                     
-                                    -- VisibleCheck por último (economia extrema de performance)
+                                    -- VisibleCheck por último
                                     if not SilentAimSettings.VisibleCheck or IsPlayerVisible(Player) then
                                         
                                         if Real3DDistance < Closest3DDistance then
@@ -136,7 +133,7 @@ local function getClosestPlayer()
     return Closest
 end
 
---// ====== HOOK (otimizado: filtro de metodo na PRIMEIRA linha) ======
+--// ====== HOOK ======
 local ValidMethods = {
     Raycast = true,
     FindPartOnRay = true,
@@ -148,7 +145,6 @@ local oldNamecall
 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local Method = getnamecallmethod()
 
-    -- saída instantânea: 99% das chamadas não passam daqui
     if not ValidMethods[Method] then
         return oldNamecall(...)
     end
@@ -162,13 +158,21 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
         return oldNamecall(...)
     end
 
-    -- ADICIONADO: Proteção para não interceptar o raycast da câmera (evita o zoom)
-    local origin = typeof(Arguments[2]) == "Vector3" and Arguments[2] or (typeof(Arguments[2]) == "Ray" and Arguments[2].Origin)
-    if origin and (origin - Camera.CFrame.Position).Magnitude < 2.5 then
-        return oldNamecall(...)
+    -- PROTEÇÃO INFALÍVEL DA CÂMERA:
+    -- O raycast de colisão da câmera do Roblox SEMPRE ignora o personagem do jogador local.
+    -- Verificamos isso para garantir que NUNCA mexeremos na câmera, evitando que ela flutue.
+    if Method == "Raycast" and typeof(Arguments[4]) == "RaycastParams" then
+        local params = Arguments[4]
+        if params.FilterDescendantsInstances and table.find(params.FilterDescendantsInstances, LocalPlayer.Character) then
+            return oldNamecall(...) -- É a câmera, deixa passar sem mexer
+        end
+    elseif Method == "FindPartOnRay" or Method == "FindPartOnRayWithIgnoreList" then
+        local ignoreList = typeof(Arguments[3]) == "table" and Arguments[3] or typeof(Arguments[4]) == "table" and Arguments[4]
+        if ignoreList and table.find(ignoreList, LocalPlayer.Character) then
+            return oldNamecall(...) -- É a câmera, deixa passar sem mexer
+        end
     end
 
-    -- HitChance com random reutilizado (sem criar objeto novo a cada tiro)
     if math.random() > SilentAimSettings.HitChance / 100 then
         return oldNamecall(...)
     end
@@ -179,13 +183,11 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     end
 
     if Method == "Raycast" then
-        -- workspace:Raycast(origin, direction, params)
         if typeof(Arguments[2]) == "Vector3" and typeof(Arguments[3]) == "Vector3" then
             Arguments[3] = (HitPart.Position - Arguments[2]).Unit * 1000
             return oldNamecall(unpack(Arguments))
         end
     else
-        -- FindPartOnRay(ray, ...)
         if typeof(Arguments[2]) == "Ray" then
             local A_Ray = Arguments[2]
             Arguments[2] = Ray.new(A_Ray.Origin, (HitPart.Position - A_Ray.Origin).Unit * 1000)
@@ -196,7 +198,7 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     return oldNamecall(...)
 end))
 
---// ====== UI: RAYFIELD - UMA ABA SO ======
+--// ====== UI ======
 local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 
 local Window = Rayfield:CreateWindow({
