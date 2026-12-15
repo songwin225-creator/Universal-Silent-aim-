@@ -61,10 +61,17 @@ local function IsPlayerVisible(Player)
     return #Obscuring == 0
 end
 
+-- CORREÇÃO: Agora escolhe o mais PRÓXIMO EM DISTÂNCIA 3D (studs), não o mais próximo do centro da tela
 local function getClosestPlayer()
     if not SilentAimSettings.TargetPart then return nil end
-    local Closest
+    local Closest = nil
+    local ClosestDist = math.huge -- Agora mede distância em studs, não em pixels
     local Center = getScreenCenter()
+
+    -- Posição do meu personagem (para calcular distância 3D)
+    local myChar = LocalPlayer.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    if not myRoot then return nil end
 
     for _, Player in next, GetPlayers(Players) do
         if Player ~= LocalPlayer then
@@ -74,17 +81,30 @@ local function getClosestPlayer()
                     if not (SilentAimSettings.VisibleCheck and not IsPlayerVisible(Player)) then
                         local Humanoid = FindFirstChild(Character, "Humanoid")
                         if Humanoid and Humanoid.Health > 0 then
-                            local ScreenPosition, OnScreen =
-                                WorldToViewportPoint(Camera, Character.HumanoidRootPart.Position)
-                            if OnScreen then
-                                local Distance = (Center - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
-                                if Distance <= SilentAimSettings.FOVRadius then
-                                    if SilentAimSettings.TargetPart == "Random" then
-                                        Closest = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
-                                    else
-                                        Closest = Character[SilentAimSettings.TargetPart] or Character.HumanoidRootPart
-                                    end
+                            local HRP = FindFirstChild(Character, "HumanoidRootPart")
+                            if not HRP then continue end
+
+                            -- 1. Verifica se está na tela
+                            local ScreenPosition, OnScreen = WorldToViewportPoint(Camera, HRP.Position)
+                            if not OnScreen then continue end
+
+                            -- 2. Verifica se está DENTRO do FOV (rigoroso)
+                            local ScreenDistance = (Center - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
+                            if ScreenDistance > SilentAimSettings.FOVRadius then
+                                continue -- Fora do FOV, ignora
+                            end
+
+                            -- 3. Calcula distância 3D real (em studs) entre mim e o inimigo
+                            local Real3DDistance = (HRP.Position - myRoot.Position).Magnitude
+
+                            -- 4. Se for mais perto em distância 3D que o anterior, vira o alvo
+                            if Real3DDistance < ClosestDist then
+                                if SilentAimSettings.TargetPart == "Random" then
+                                    Closest = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
+                                else
+                                    Closest = Character[SilentAimSettings.TargetPart] or HRP
                                 end
+                                ClosestDist = Real3DDistance -- Atualiza com a distância em studs
                             end
                         end
                     end
@@ -95,7 +115,7 @@ local function getClosestPlayer()
     return Closest
 end
 
---// ====== HOOK (otimizado: filtro de metodo na PRIMEIRA linha) ======
+--// ====== HOOK ======
 local ValidMethods = {
     Raycast = true,
     FindPartOnRay = true,
@@ -107,7 +127,6 @@ local oldNamecall
 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local Method = getnamecallmethod()
 
-    -- saída instantânea: 99% das chamadas não passam daqui
     if not ValidMethods[Method] then
         return oldNamecall(...)
     end
@@ -121,13 +140,19 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
         return oldNamecall(...)
     end
 
-    -- ADICIONADO: Proteção para não interceptar o raycast da câmera (evita o zoom)
-    local origin = typeof(Arguments[2]) == "Vector3" and Arguments[2] or (typeof(Arguments[2]) == "Ray" and Arguments[2].Origin)
-    if origin and (origin - Camera.CFrame.Position).Magnitude < 2.5 then
-        return oldNamecall(...)
+    -- Proteção de Câmera Infalível
+    if Method == "Raycast" and typeof(Arguments[4]) == "RaycastParams" then
+        local params = Arguments[4]
+        if params.FilterDescendantsInstances and table.find(params.FilterDescendantsInstances, LocalPlayer.Character) then
+            return oldNamecall(...)
+        end
+    elseif (Method == "FindPartOnRay" or Method == "FindPartOnRayWithIgnoreList") then
+        local ignoreList = typeof(Arguments[3]) == "table" and Arguments[3] or typeof(Arguments[4]) == "table" and Arguments[4]
+        if ignoreList and table.find(ignoreList, LocalPlayer.Character) then
+            return oldNamecall(...)
+        end
     end
 
-    -- HitChance com random reutilizado (sem criar objeto novo a cada tiro)
     if math.random() > SilentAimSettings.HitChance / 100 then
         return oldNamecall(...)
     end
@@ -138,13 +163,11 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     end
 
     if Method == "Raycast" then
-        -- workspace:Raycast(origin, direction, params)
         if typeof(Arguments[2]) == "Vector3" and typeof(Arguments[3]) == "Vector3" then
             Arguments[3] = (HitPart.Position - Arguments[2]).Unit * 1000
             return oldNamecall(unpack(Arguments))
         end
     else
-        -- FindPartOnRay(ray, ...)
         if typeof(Arguments[2]) == "Ray" then
             local A_Ray = Arguments[2]
             Arguments[2] = Ray.new(A_Ray.Origin, (HitPart.Position - A_Ray.Origin).Unit * 1000)
