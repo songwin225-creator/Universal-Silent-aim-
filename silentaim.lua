@@ -65,10 +65,9 @@ end
 local function getClosestPlayer()
     if not SilentAimSettings.TargetPart then return nil end
     local Closest = nil
-    local ClosestDist = math.huge -- Agora mede distância em studs, não em pixels
+    local ClosestDist = math.huge
     local Center = getScreenCenter()
 
-    -- Posição do meu personagem (para calcular distância 3D)
     local myChar = LocalPlayer.Character
     local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
     if not myRoot then return nil end
@@ -84,27 +83,23 @@ local function getClosestPlayer()
                             local HRP = FindFirstChild(Character, "HumanoidRootPart")
                             if not HRP then continue end
 
-                            -- 1. Verifica se está na tela
                             local ScreenPosition, OnScreen = WorldToViewportPoint(Camera, HRP.Position)
                             if not OnScreen then continue end
 
-                            -- 2. Verifica se está DENTRO do FOV (rigoroso)
                             local ScreenDistance = (Center - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
                             if ScreenDistance > SilentAimSettings.FOVRadius then
-                                continue -- Fora do FOV, ignora
+                                continue
                             end
 
-                            -- 3. Calcula distância 3D real (em studs) entre mim e o inimigo
                             local Real3DDistance = (HRP.Position - myRoot.Position).Magnitude
 
-                            -- 4. Se for mais perto em distância 3D que o anterior, vira o alvo
                             if Real3DDistance < ClosestDist then
                                 if SilentAimSettings.TargetPart == "Random" then
                                     Closest = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
                                 else
                                     Closest = Character[SilentAimSettings.TargetPart] or HRP
                                 end
-                                ClosestDist = Real3DDistance -- Atualiza com a distância em studs
+                                ClosestDist = Real3DDistance
                             end
                         end
                     end
@@ -140,7 +135,31 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
         return oldNamecall(...)
     end
 
-    -- Proteção de Câmera Infalível
+    -- CORREÇÃO CRÍTICA: Só redireciona se o Raycast vem do personagem local (é um tiro real)
+    local origin = nil
+    if Method == "Raycast" and typeof(Arguments[2]) == "Vector3" then
+        origin = Arguments[2]
+    elseif typeof(Arguments[2]) == "Ray" then
+        origin = Arguments[2].Origin
+    end
+
+    if origin then
+        local myChar = LocalPlayer.Character
+        local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        
+        if myRoot then
+            -- Se a origem do Raycast está MUITO longe do personagem (mais de 15 studs), é um toque de UI, não um tiro
+            local distanceFromPlayer = (origin - myRoot.Position).Magnitude
+            if distanceFromPlayer > 15 then
+                return oldNamecall(...) -- Deixa passar, não redireciona
+            end
+        else
+            -- Se não tem personagem, não redireciona nada
+            return oldNamecall(...)
+        end
+    end
+
+    -- Proteção de Câmera
     if Method == "Raycast" and typeof(Arguments[4]) == "RaycastParams" then
         local params = Arguments[4]
         if params.FilterDescendantsInstances and table.find(params.FilterDescendantsInstances, LocalPlayer.Character) then
