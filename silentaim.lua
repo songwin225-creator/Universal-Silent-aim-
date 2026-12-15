@@ -23,7 +23,6 @@ local FindFirstChild = game.FindFirstChild
 
 local ValidTargetParts = { "Head", "HumanoidRootPart" }
 
---// FOV Circle (branco, centro da tela)
 local fov_circle = Drawing.new("Circle")
 fov_circle.Thickness = 1
 fov_circle.NumSides = 100
@@ -39,7 +38,6 @@ RunService.RenderStepped:Connect(function()
     fov_circle.Visible = SilentAimSettings.FOVVisible and SilentAimSettings.Enabled
 end)
 
---// Centro da tela (mobile: mira pelo centro)
 local function getScreenCenter()
     local vp = Camera.ViewportSize
     return Vector2.new(vp.X / 2, vp.Y / 2)
@@ -60,28 +58,72 @@ local function IsPlayerVisible(Player)
     return #Obscuring == 0
 end
 
+--// CACHE PARA MODO RANDOM (Evita flicker e melhora performance)
+local CachedRandomPart = nil
+local LastRandomUpdate = 0
+local RANDOM_UPDATE_INTERVAL = 0.15
+
+--// FUNÇÃO DE SELEÇÃO DE ALVO (FOV RÍGIDO + PRIORIDADE 3D)
 local function getClosestPlayer()
     if not SilentAimSettings.TargetPart then return nil end
-    local Closest
+    
+    local Closest = nil
+    local Closest3DDistance = math.huge
     local Center = getScreenCenter()
+
+    local myChar = LocalPlayer.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    if not myRoot then return nil end
+
+    -- Atualiza o cache do Random a cada 0.15s
+    local currentTime = tick()
+    if SilentAimSettings.TargetPart == "Random" then
+        if currentTime - LastRandomUpdate >= RANDOM_UPDATE_INTERVAL then
+            CachedRandomPart = ValidTargetParts[math.random(1, #ValidTargetParts)]
+            LastRandomUpdate = currentTime
+        end
+    end
 
     for _, Player in next, GetPlayers(Players) do
         if Player ~= LocalPlayer then
             if not (SilentAimSettings.TeamCheck and Player.Team == LocalPlayer.Team) then
                 local Character = Player.Character
                 if Character then
-                    if not (SilentAimSettings.VisibleCheck and not IsPlayerVisible(Player)) then
-                        local Humanoid = FindFirstChild(Character, "Humanoid")
-                        if Humanoid and Humanoid.Health > 0 then
-                            local ScreenPosition, OnScreen =
-                                WorldToViewportPoint(Camera, Character.HumanoidRootPart.Position)
+                    local Humanoid = Character:FindFirstChild("Humanoid")
+                    if Humanoid and Humanoid.Health > 0 then
+                        
+                        -- Busca a parte alvo com segurança (sem crashar se não existir)
+                        local AimPart
+                        if SilentAimSettings.TargetPart == "Random" then
+                            AimPart = Character:FindFirstChild(CachedRandomPart)
+                        else
+                            AimPart = Character:FindFirstChild(SilentAimSettings.TargetPart)
+                        end
+                        
+                        -- Fallback seguro
+                        if not AimPart then
+                            AimPart = Character:FindFirstChild("HumanoidRootPart")
+                        end
+                        
+                        if AimPart then
+                            local ScreenPosition, OnScreen = WorldToViewportPoint(Camera, AimPart.Position)
+                            
                             if OnScreen then
-                                local Distance = (Center - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
-                                if Distance <= SilentAimSettings.FOVRadius then
-                                    if SilentAimSettings.TargetPart == "Random" then
-                                        Closest = Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]
-                                    else
-                                        Closest = Character[SilentAimSettings.TargetPart] or Character.HumanoidRootPart
+                                local ScreenDistance = (Center - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
+                                
+                                -- FOV RÍGIDO: ignora imediatamente se estiver fora do círculo
+                                if ScreenDistance <= SilentAimSettings.FOVRadius then
+                                    
+                                    -- Distância 3D real para priorizar quem está fisicamente mais perto de você
+                                    local Real3DDistance = (AimPart.Position - myRoot.Position).Magnitude
+                                    
+                                    -- VisibleCheck por último (economia extrema de performance)
+                                    if not SilentAimSettings.VisibleCheck or IsPlayerVisible(Player) then
+                                        
+                                        if Real3DDistance < Closest3DDistance then
+                                            Closest = AimPart
+                                            Closest3DDistance = Real3DDistance
+                                        end
                                     end
                                 end
                             end
@@ -154,11 +196,11 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     return oldNamecall(...)
 end))
 
-
+--// ====== UI: RAYFIELD - UMA ABA SO ======
 local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 
 local Window = Rayfield:CreateWindow({
-    Name = "Silent Aim",
+    Name = " Silent Aim",
     LoadingTitle = "Silent Aim",
     LoadingSubtitle = "2026",
     ConfigurationSaving = { Enabled = false }
@@ -182,7 +224,7 @@ MainTab:CreateDropdown({
 })
 
 MainTab:CreateDropdown({
-    Name = "Tiro Method",
+    Name = "tiro Method",
     Options = { "Raycast", "FindPartOnRay" },
     CurrentOption = "Raycast",
     Flag = "SA_Method",
@@ -190,7 +232,7 @@ MainTab:CreateDropdown({
 })
 
 MainTab:CreateSlider({
-    Name = "FOV Radius",
+    Name = "FOV",
     Range = {0, 500},
     Increment = 5,
     CurrentValue = 130,
@@ -206,7 +248,7 @@ MainTab:CreateToggle({
 })
 
 MainTab:CreateSlider({
-    Name = "Hit Chance",
+    Name = "Hit Chance ",
     Range = {0, 100},
     Increment = 1,
     CurrentValue = 100,
